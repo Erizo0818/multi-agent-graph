@@ -104,7 +104,9 @@ export function dispatchStatus(dispatch: DispatchInfo): NodeStatus {
       dispatch.outcome === 'failed'
     return failed ? 'failed' : 'done'
   }
-  if (dispatch.activity === 'blocked' || dispatch.needsAction) return 'blocked'
+  if (dispatch.activity === 'blocked') return 'blocked'
+  // Why: Orca flags a worker it cannot verify yet, which is every worker in its first seconds.
+  if (dispatch.needsAction && dispatch.workerState !== 'starting') return 'blocked'
   if (dispatch.activity === 'waiting') return 'waiting'
   if (dispatch.activity === 'done') return 'idle'
   return 'running'

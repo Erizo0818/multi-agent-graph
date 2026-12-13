@@ -83,6 +83,10 @@ test('dispatches: statuses while running and after a failure', () => {
   assert.equal(withActivity('unknown'), 'running')
   assert.equal(withActivity('blocked'), 'blocked')
   assert.equal(withActivity('working', true), 'blocked')
+  const starting = { ...ROW, workerState: 'starting', dispatchStatus: 'pending' }
+  const flagged = { stage: { activity: 'unknown' }, attention: { requiresAction: true } }
+  assert.equal(dispatchStatus(normalizeDispatch({ ...starting, projection: flagged }, undefined)), 'running')
+  assert.equal(dispatchStatus(normalizeDispatch({ ...starting, workerState: 'start_unknown', projection: flagged }, undefined)), 'blocked')
   assert.equal(withActivity('waiting'), 'waiting')
   assert.equal(withActivity('done'), 'idle')
   const failed = normalizeDispatch({ ...ROW, workerState: 'failed', dispatchStatus: 'failed' }, { dispatch: { lastFailure: { message: 'agent exited' } } })
