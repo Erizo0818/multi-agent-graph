@@ -95,6 +95,20 @@ test('dispatches: statuses while running and after a failure', () => {
   assert.equal(normalizeDispatch(ROW, { dispatch: { followUpOf: 'ctx_0' } }).followUpOf, 'ctx_0')
 })
 
+test('dispatches: the pane key and session id of a chat worker', () => {
+  const session = '11111111-2222-3333-4444-555555555555'
+  const fromShow = normalizeDispatch(ROW, { dispatch: { assigneePaneKey: `structured-agent-session-${session}:aaaa` } })
+  assert.equal(fromShow.paneKey, `structured-agent-session-${session}:aaaa`)
+  assert.equal(fromShow.sessionId, session)
+  // The list row alone names the session, before `worker-show` was read.
+  const fromRow = normalizeDispatch({ ...ROW, resource: { endpointIncarnation: `structured:${session}` } }, undefined)
+  assert.equal(fromRow.paneKey, null)
+  assert.equal(fromRow.sessionId, session)
+  const terminal = normalizeDispatch(ROW, { dispatch: { assigneePaneKey: 'tab-1:pane-2' } })
+  assert.equal(terminal.paneKey, 'tab-1:pane-2')
+  assert.equal(terminal.sessionId, null)
+})
+
 test('the list signature changes with the states only', () => {
   assert.equal(listSignature(ROW), 'succeeded|completed')
   assert.equal(listSignature({ ...ROW, projection: { liveness: { observedAt: 1 } } }), listSignature(ROW))
@@ -122,9 +136,10 @@ test('transcript messages: tool output is dropped, long text is clipped, reads a
 })
 
 test('the stored view is cleaned up', () => {
-  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, scrollTop: 0, menu: null, rev: 0 })
-  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', rev: 7, extra: true })
-  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, scrollTop: 121, menu: 'workers', rev: 7 })
+  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, scrollTop: 0, menu: null, live: 'events', rev: 0 })
+  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', live: 'poll', rev: 7, extra: true })
+  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, scrollTop: 121, menu: 'workers', live: 'poll', rev: 7 })
+  assert.equal(normalizeView({ live: 'other' }).live, 'events')
   assert.deepEqual(toggled(['a', 'b'], 'a'), ['b'])
   assert.deepEqual(toggled(['b'], 'a'), ['b', 'a'])
 })

@@ -70,6 +70,13 @@ function dispatchRef(value: unknown): string | null {
   return typeof id === 'string' ? id : null
 }
 
+const SESSION_IN_KEY = /^structured(?:-agent-session-|:)([0-9a-f-]{36})(?::|$)/
+
+/** The Orca session id inside a chat worker's pane key or endpoint incarnation. */
+function sessionOf(value: unknown): string | null {
+  return typeof value === 'string' ? (SESSION_IN_KEY.exec(value)?.[1] ?? null) : null
+}
+
 /**
  * `rawRow` is a `worker-list` row; `rawShow` is the `worker-show` result for the same dispatch,
  * which adds the times. The row is newer, so its states win.
@@ -87,6 +94,8 @@ export function normalizeDispatch(rawRow: unknown, rawShow: unknown, subject: st
   const workerState = String(row.workerState ?? worker.state ?? stage.worker ?? 'unsupervised')
   const settled = ['completed', 'failed', 'circuit_broken'].includes(status)
   const worktree = String(worker.worktreeId ?? startOptions.resolvedWorktreeId ?? '')
+  const resource = record(row.resource ?? show.terminalResource)
+  const paneKey = text(dispatch.assigneePaneKey)
   return {
     id: String(row.dispatchId ?? dispatch.id ?? ''),
     taskId: String(row.taskId ?? dispatch.taskId ?? ''),
@@ -100,6 +109,8 @@ export function normalizeDispatch(rawRow: unknown, rawShow: unknown, subject: st
     retryOf: dispatchRef(dispatch.retryOfDispatchId),
     followUpOf: dispatchRef(dispatch.followUpOf),
     agent: typeof startOptions.agent === 'string' ? startOptions.agent : null,
+    paneKey,
+    sessionId: sessionOf(paneKey) ?? sessionOf(resource.endpointIncarnation),
     root: worktree.includes('::') ? worktree.slice(worktree.indexOf('::') + 2) : null,
     progressNote: text(dispatch.progressNote),
     failure: text(dispatch.lastFailure) ?? text(dispatch.terminationReason) ?? text(worker.lastError),

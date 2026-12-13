@@ -37,6 +37,10 @@ export type DispatchInfo = {
   retryOf: string | null
   followUpOf: string | null
   agent: string | null
+  /** Orca's pane id of the worker's agent; an `agent.status.changed` event names the same id. */
+  paneKey: string | null
+  /** The Orca session id of a chat worker. */
+  sessionId: string | null
   /** The worker's workspace folder; tool arguments are shown relative to it. */
   root: string | null
   progressNote: string | null
@@ -139,6 +143,7 @@ export function runLiveness(snapshot: RunSnapshot): Liveness {
   }
 }
 
+// The polling pace below is the fallback for when agent events do not arrive (see ./live).
 export const POLL_FAST_MS = 3_000
 export const POLL_SLOW_MS = 30_000
 /** After everything settles the coordinator may still add work: keep the fast pace this long. */
