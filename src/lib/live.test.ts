@@ -75,6 +75,16 @@ test('an event is matched by pane key, by session id, or by a pane key that hold
   assert.equal(matchDispatch([dispatch('plain')], { paneKey: 'other', sessionId: null }), null)
 })
 
+test('a real chat worker matches by the session in its pane key, nothing else is equal', () => {
+  // Seen on a live Run: the event's pane key ends differently from the dispatch's, and its
+  // sessionId is the agent's own id, missing on the first event.
+  const worker = dispatch('w', { paneKey: `structured-agent-session-${SESSION_A}:11111111-aaaa`, sessionId: SESSION_A })
+  const pane = `structured-agent-session-${SESSION_A}:22222222-bbbb`
+  assert.equal(matchDispatch([worker], { paneKey: pane, sessionId: null })?.id, 'w')
+  assert.equal(matchDispatch([worker], { paneKey: pane, sessionId: 'dddddddd-1111-2222-3333-444444444444' })?.id, 'w')
+  assert.equal(matchDispatch([worker], { paneKey: `structured-agent-session-${SESSION_B}:22222222-bbbb`, sessionId: null }), null)
+})
+
 test('a session that served two dispatches matches the running one, else the newest', () => {
   const first = dispatch('first', { sessionId: SESSION_A, status: 'completed', workerState: 'succeeded', dispatchedAt: 1_000 })
   const second = dispatch('second', { sessionId: SESSION_A, dispatchedAt: 2_000 })
