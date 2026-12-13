@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MAG</title>
+    <style>
+      :root {
+        --bg: var(--orca-background, #1b1b1f);
+        --fg: var(--orca-foreground, #ececf1);
+        --mut: var(--orca-muted-foreground, #a1a1aa);
+        --line: var(--orca-border, #2e2e35);
+        --soft: var(--orca-accent, rgba(127, 127, 127, 0.16));
+        --pop: var(--orca-popover, var(--bg));
+        --sans: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif);
+        --mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+        /* Node colors say the status; line colors say which worker. */
+        --run: #3b82f6;
+        --done: #22c55e;
+        --fail: #ef4444;
+        --block: #f59e0b;
+        --wait: #06b6d4;
+        --idle: #8a8a85;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--fg);
+        font: 12px/1.5 var(--sans);
+        overflow: hidden;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      .mono {
+        font-family: var(--mono);
+      }
+
+      /* Toolbar: two menus like Git Graph's Repo and Branches. */
+      .bar {
+        flex: none;
+        padding: 8px 8px 6px;
+        border-bottom: 1px solid var(--line);
+        display: grid;
+        gap: 6px;
+        position: relative;
+      }
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .cap {
+        flex: none;
+        width: 50px;
+        color: var(--mut);
+        font-size: 11px;
+      }
+      .pick {
+        flex: 1;
+        min-width: 0;
+        height: 24px;
+        padding: 0 6px 0 8px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        background: transparent;
+        cursor: pointer;
+        text-align: left;
+      }
+      .pick:hover,
+      .pick[aria-expanded='true'] {
+        background: var(--soft);
+      }
+      .pick span {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .pick::after {
+        content: '';
+        flex: none;
+        border: 4px solid transparent;
+        border-top-color: var(--mut);
+        margin-top: 4px;
+      }
+      .icon {
+        flex: none;
+        width: 24px;
+        height: 24px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        background: transparent;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+      }
+      .icon:hover {
+        background: var(--soft);
+      }
+      .icon svg {
+        width: 13px;
+        height: 13px;
+      }
+      .icon.busy svg {
+        animation: spin 0.9s linear infinite;
+      }
+      .sw {
+        flex: none;
+        height: 24px;
+        padding: 0 8px;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .sw input {
+        margin: 0;
+        accent-color: var(--run);
+      }
+      .sw:has(input:checked) {
+        background: var(--soft);
+      }
+
+      .menu {
+        position: absolute;
+        z-index: 5;
+        left: 64px;
+        right: 8px;
+        max-height: min(60vh, 420px);
+        overflow: auto;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--pop);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+      }
+      .menu[hidden] {
+        display: none;
+      }
+      .item {
+        width: 100%;
+        min-height: 26px;
+        padding: 3px 6px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        cursor: pointer;
+        text-align: left;
+      }
+      .item:hover {
+        background: var(--soft);
+      }
+      .item .ck {
+        flex: none;
+        width: 12px;
+        color: var(--run);
+        font-size: 11px;
+      }
+      .item .sw-line {
+        flex: none;
+        width: 12px;
+        height: 3px;
+        border-radius: 2px;
+      }
+      .item .nm {
+        flex: 1;
+        min-width: 0;
+      }
+      .item .nm b {
+        display: block;
+        font-weight: 500;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .item .nm small {
+        display: block;
+        color: var(--mut);
+        font-size: 10.5px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .item .dot {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+      }
+      .item.off .nm,
+      .item.off .sw-line {
+        opacity: 0.45;
+      }
+      .sep {
+        height: 1px;
+        margin: 4px 2px;
+        background: var(--line);
+      }
+
+      /* Graph */
+      #scroll {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 6px 0 16px;
+      }
+      .row {
+        display: flex;
+        align-items: stretch;
+        padding-left: 6px;
+      }
+      .row.click {
+        cursor: pointer;
+      }
+      .row.click:hover .main,
+      .row.click:focus-visible .main {
+        background: var(--soft);
+      }
+      .row:focus {
+        outline: none;
+      }
+      .g {
+        position: relative;
+        flex: none;
+      }
+      .g svg {
+        position: absolute;
+        left: 0;
+        top: 0;
+        height: 100%;
+        overflow: visible;
+      }
+      .g line,
+      .g path {
+        fill: none;
+        stroke-width: 2;
+      }
+      .body {
+        flex: 1;
+        min-width: 0;
+        padding-right: 6px;
+      }
+      .main {
+        height: 26px;
+        padding: 0 6px 0 4px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        border-radius: 5px;
+      }
+      .tag {
+        flex: none;
+        min-width: 12px;
+        font-size: 11px;
+        font-weight: 700;
+        text-align: center;
+      }
+      .fold {
+        flex: none;
+        width: 0;
+        height: 0;
+        margin: 0 1px 0 2px;
+        border: 4px solid transparent;
+        border-right-width: 0;
+        border-left: 5px solid var(--mut);
+      }
+      .fold.down {
+        margin: 3px 0 0 0;
+        border: 4px solid transparent;
+        border-bottom-width: 0;
+        border-top: 5px solid var(--mut);
+      }
+      .tx {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tx.mono {
+        font-size: 11px;
+      }
+      .o .tx {
+        font-weight: 600;
+      }
+      .k-gap .tx,
+      .k-wait .tx {
+        color: var(--mut);
+        font-weight: 400;
+      }
+      .meta,
+      .tm {
+        flex: none;
+        color: var(--mut);
+        font-size: 10.5px;
+      }
+      .tm {
+        font-family: var(--mono);
+      }
+      .det {
+        margin: 1px 0 7px 4px;
+        padding: 6px 8px;
+        border-radius: 5px;
+        background: var(--soft);
+        font-size: 11px;
+      }
+      .det .note {
+        color: var(--mut);
+        overflow-wrap: anywhere;
+      }
+      .det .note + .tl,
+      .det .tl + .more {
+        margin-top: 4px;
+      }
+      .det .tl {
+        display: flex;
+        gap: 8px;
+        margin: 1px 0;
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .det .tl .nm {
+        flex: none;
+        max-width: 68px;
+        color: var(--mut);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .det .tl .ar {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .det .tl.failed .ar {
+        color: var(--fail);
+      }
+      .det .tl.plain {
+        font-family: var(--sans);
+        font-size: 11px;
+      }
+      .det .more {
+        color: var(--mut);
+      }
+
+      /* Nodes */
+      .node {
+        stroke: var(--bg);
+        stroke-width: 2;
+      }
+      .s-running {
+        fill: var(--run);
+      }
+      .s-done {
+        fill: var(--done);
+      }
+      .s-failed {
+        fill: var(--fail);
+      }
+      .s-blocked {
+        fill: var(--block);
+      }
+      .s-waiting {
+        fill: var(--wait);
+      }
+      .s-idle {
+        fill: var(--bg);
+        stroke: var(--idle);
+        stroke-width: 1.5;
+      }
+      .s-cancelled {
+        fill: var(--bg);
+        stroke: var(--idle);
+        stroke-width: 1.5;
+        stroke-dasharray: 2 2;
+      }
+      .pulse {
+        stroke: none;
+        opacity: 0;
+        animation: pulse 1.5s ease-out infinite;
+      }
+      .pulse.s-blocked {
+        animation-duration: 2.4s;
+      }
+      /* A running line carries small dots that move down it. */
+      .g .flow {
+        stroke: #fff;
+        stroke-opacity: 0.85;
+        stroke-linecap: round;
+        stroke-dasharray: 0.1 12.9;
+        animation: flow 0.65s linear infinite;
+      }
+      @keyframes pulse {
+        0% {
+          r: 4px;
+          opacity: 0.6;
+        }
+        100% {
+          r: 11px;
+          opacity: 0;
+        }
+      }
+      @keyframes flow {
+        to {
+          stroke-dashoffset: -13;
+        }
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pulse,
+        .g .flow,
+        .icon.busy svg {
+          animation: none;
+        }
+      }
+
+      .empty {
+        padding: 28px 16px;
+        color: var(--mut);
+        text-align: center;
+      }
+      .foot {
+        flex: none;
+        min-height: 24px;
+        padding: 3px 10px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        border-top: 1px solid var(--line);
+        color: var(--mut);
+        font-size: 10.5px;
+      }
+      .foot .dot {
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+      }
+      .foot .txt {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .foot .err {
+        color: var(--fail);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="bar">
+      <div class="line">
+        <span class="cap">Run</span>
+        <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
+        <button class="icon" id="refresh" title="刷新" aria-label="刷新">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+            <path d="M13.6 2.2v2.6H11" />
+          </svg>
+        </button>
+      </div>
+      <div class="line">
+        <span class="cap">Workers</span>
+        <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false"><span>显示全部</span></button>
+        <label class="sw" title="展开所有步骤和工具调用"><input type="checkbox" id="detail" />detail</label>
+      </div>
+      <div class="menu" id="menu" hidden></div>
+    </header>
+    <main id="scroll"><div id="graph"></div></main>
+    <footer class="foot"><i class="dot" id="foot-dot"></i><span class="txt" id="foot-text">正在读取…</span><span id="foot-right"></span></footer>
+    <script type="module" src="panel.ts"></script>
+  </body>
+</html>
