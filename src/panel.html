@@ -394,13 +394,15 @@
         stroke-width: 1.5;
         stroke-dasharray: 2 2;
       }
+      /* Running marks move with --beat, which the script steps a few times a second. */
       .pulse {
         stroke: none;
-        opacity: 0;
-        animation: pulse 1.5s ease-out infinite;
+        r: calc(4px + var(--beat, 2) * 1.6px);
+        opacity: calc(0.6 - var(--beat, 2) * 0.14);
       }
       .pulse.s-blocked {
-        animation-duration: 2.4s;
+        r: 8px;
+        opacity: 0.3;
       }
       /* A running line carries small dots that move down it. */
       .g .flow {
@@ -408,22 +410,7 @@
         stroke-opacity: 0.85;
         stroke-linecap: round;
         stroke-dasharray: 0.1 12.9;
-        animation: flow 0.65s linear infinite;
-      }
-      @keyframes pulse {
-        0% {
-          r: 4px;
-          opacity: 0.6;
-        }
-        100% {
-          r: 11px;
-          opacity: 0;
-        }
-      }
-      @keyframes flow {
-        to {
-          stroke-dashoffset: -13;
-        }
+        stroke-dashoffset: calc(var(--beat, 0) * -2.6px);
       }
       @keyframes spin {
         to {
@@ -431,8 +418,6 @@
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        .pulse,
-        .g .flow,
         .icon.busy svg {
           animation: none;
         }

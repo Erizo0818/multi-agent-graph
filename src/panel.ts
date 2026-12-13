@@ -29,6 +29,8 @@ const CURVE = 8
 const RUNS_EVERY_MS = 30_000
 /** Running times on screen are redrawn this often; it reads nothing. */
 const UI_TICK_MS = 5_000
+const BEAT_MS = 300
+const BEATS = 5
 /** While a Run has running work, an event also re-reads the Run list when it is older than this. */
 const RUNS_STALE_MS = 60_000
 const LOG_FLUSH_MS = 300
@@ -47,6 +49,7 @@ const refreshButton = byId<HTMLButtonElement>('refresh')
 const menu = byId('menu')
 const scroller = byId('scroll')
 const graphRoot = byId('graph')
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const footDot = byId('foot-dot')
 const footText = byId('foot-text')
 const footRight = byId('foot-right')
@@ -118,6 +121,8 @@ let matchedSinceRefresh = false
 let stepsTimer: ReturnType<typeof setTimeout> | undefined
 let stepsBusy = false
 let uiTimer: ReturnType<typeof setInterval> | undefined
+let beatTimer: ReturnType<typeof setInterval> | undefined
+let beat = 0
 let logTimer: ReturnType<typeof setTimeout> | undefined
 let logLines: string[] = []
 let drawnKey = ''
@@ -163,7 +168,9 @@ function liveMode(): LiveMode {
   return eventsOk && view.live === 'events' ? 'events' : 'poll'
 }
 
-function tracked<T>(work: Promise<T>): Promise<T> {
+/** Spins the refresh button while a read the user is waiting for runs. Background reads pass `quiet`. */
+function tracked<T>(work: Promise<T>, quiet = false): Promise<T> {
+  if (quiet) return work
   busy += 1
   refreshButton.classList.add('busy')
   return work.finally(() => {
@@ -191,9 +198,9 @@ function setView(patch: Partial<ViewState>): void {
 // ---- data ------------------------------------------------------------------------------
 
 /** Reads the Run list. Returns true when that changed which Run is selected. */
-async function loadRuns(): Promise<boolean> {
+async function loadRuns(quiet = false): Promise<boolean> {
   const before = currentRunId()
-  const answer = await tracked(orca.plugin.request('runs.list'))
+  const answer = await tracked(orca.plugin.request('runs.list'), quiet)
   runs = [...answer.runs].sort((a, b) => Number(a.legacy) - Number(b.legacy) || (b.createdAt ?? 0) - (a.createdAt ?? 0))
   runsLoaded = true
   runsLoadedAt = Date.now()
@@ -224,14 +231,14 @@ async function loadRun(mode: 'load' | 'poll' | 'refresh'): Promise<void> {
   }
   if (!runId) return
   if (mode === 'load' && snapshot && isCold(snapshot)) return
-  const fresh = await tracked(orca.plugin.request('run.snapshot', { runId, mode }))
+  const fresh = await tracked(orca.plugin.request('run.snapshot', { runId, mode }), mode === 'poll')
   if (currentRunId() !== runId) return
   snapshot = fresh
   cacheWrite(`snap:${runId}`, fresh, true)
   render()
 }
 
-async function fetchSteps(ids: string[], refresh = false): Promise<void> {
+async function fetchSteps(ids: string[], refresh = false, quiet = false): Promise<void> {
   if (!ids.length) return
   const runId = snapshot?.run.id
   await Promise.all(
@@ -239,7 +246,7 @@ async function fetchSteps(ids: string[], refresh = false): Promise<void> {
       const root = snapshot?.dispatches.find((dispatch) => dispatch.id === dispatchId)?.root ?? null
       let result: StepsState
       try {
-        const answer = await tracked(orca.plugin.request('dispatch.steps', { dispatchId, root, refresh }))
+        const answer = await tracked(orca.plugin.request('dispatch.steps', { dispatchId, root, refresh }), quiet)
         if (answer.final) cacheWrite(`steps:${dispatchId}`, answer, true)
         result = answer
       } catch (error) {
@@ -331,9 +338,9 @@ async function eventRefresh(reason: string): Promise<void> {
     await loadRun('poll')
     if (Date.now() - runsLoadedAt > RUNS_STALE_MS) {
       what = 'run+runs'
-      if (await loadRuns()) await loadRun('load')
+      if (await loadRuns(true)) await loadRun('load')
     }
-  } else if (await loadRuns()) {
+  } else if (await loadRuns(true)) {
     what = 'runs+new-run'
     await loadRun('load')
   } else if (snapshot && pollDelay(runLiveness(snapshot), Date.now()) !== null) {
@@ -419,11 +426,34 @@ function watchSteps(): void {
     if (!ids.length) return
     stepsBusy = true
     log(`read reason=steps-timer what=steps count=${ids.length}`)
-    void fetchSteps(ids).finally(() => {
+    void fetchSteps(ids, false, true).finally(() => {
       stepsBusy = false
       watchSteps()
     })
   }, STEPS_EVERY_MS)
+}
+
+/**
+ * Moves the marks of running rows a few times a second. Reads nothing.
+ * Why: a CSS animation redraws on every screen frame, which cost a quarter of a CPU core.
+ */
+function watchBeat(): void {
+  const moving =
+    !document.hidden &&
+    !reducedMotion.matches &&
+    graph !== null &&
+    (graph.runningLanes.length > 0 || graph.rows.some((row) => row.status === 'running'))
+  if (moving && beatTimer === undefined) {
+    beatTimer = setInterval(() => {
+      beat = (beat + 1) % BEATS
+      graphRoot.style.setProperty('--beat', String(beat))
+    }, BEAT_MS)
+  }
+  if (!moving && beatTimer !== undefined) {
+    clearInterval(beatTimer)
+    beatTimer = undefined
+    graphRoot.style.removeProperty('--beat')
+  }
 }
 
 /** Keeps the running times on screen moving while workers run. Reads nothing. */
@@ -472,12 +502,6 @@ function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
   return node
 }
 
-/** Starts an animation as if it had always been running, so a redraw does not restart it. */
-function inPhase(node: SVGElement): SVGElement {
-  node.style.animationDelay = `-${Math.round(performance.now())}ms`
-  return node
-}
-
 function laneGap(count: number): number {
   return count <= 6 ? 14 : count <= 10 ? 11 : 8
 }
@@ -490,7 +514,7 @@ function drawCell(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, 
   const origin = x(0)
   const vertical = (at: number, from: number | string, to: number | string, color: string, active: boolean): void => {
     canvas.appendChild(svg('line', { x1: at, y1: from, x2: at, y2: to, stroke: color }))
-    if (active) canvas.appendChild(inPhase(svg('line', { x1: at, y1: from, x2: at, y2: to, class: 'flow' })))
+    if (active) canvas.appendChild(svg('line', { x1: at, y1: from, x2: at, y2: to, class: 'flow' }))
   }
   // Why: far lanes first, so each curve keeps its own color where it turns.
   for (const segment of [...layout.segments].sort((a, b) => b.column - a.column)) {
@@ -509,7 +533,7 @@ function drawCell(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, 
   }
   const cx = x(layout.nodeColumn)
   if (row.status === 'running' || row.status === 'blocked') {
-    canvas.appendChild(inPhase(svg('circle', { cx, cy: MID, r: 4, class: `pulse s-${row.status}` })))
+    canvas.appendChild(svg('circle', { cx, cy: MID, r: 4, class: `pulse s-${row.status}` }))
   }
   const small = row.kind === 'step' || row.kind === 'gap'
   const node = svg('circle', { cx, cy: MID, r: small ? 3.5 : 5, class: `node s-${row.status}` })
@@ -752,6 +776,7 @@ function render(): void {
     void enqueue(() => fetchSteps(missing))
   }
   watchSteps()
+  watchBeat()
 }
 
 // ---- input -----------------------------------------------------------------------------
@@ -768,6 +793,8 @@ function activate(target: EventTarget | null): void {
   }
 }
 
+document.addEventListener('visibilitychange', watchBeat)
+reducedMotion.addEventListener('change', watchBeat)
 graphRoot.addEventListener('click', (event) => activate(event.target))
 graphRoot.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' && event.key !== ' ') return
