@@ -91,10 +91,13 @@ export function isTransitional(dispatch: Pick<DispatchInfo, 'status' | 'workerSt
 }
 
 /** Milliseconds to wait before an event-triggered read: debounced, and never closer than `gap` to the last one. */
-/** The gap to keep between event reads: short while the Run has work or had some a moment ago. */
+/**
+ * The gap to keep between event reads: short while a worker runs or the Run changed a moment ago.
+ * A Run that only has open tasks left may be abandoned, so it gets the slow pace.
+ */
 export function refreshGap(liveness: Liveness | null, now: number): number {
   if (!liveness) return REFRESH_GAP_IDLE_MS
-  const active = liveness.liveDispatches > 0 || liveness.liveTasks > 0 || now - liveness.lastEventAt < POLL_GRACE_MS
+  const active = liveness.liveDispatches > 0 || now - liveness.lastEventAt < POLL_GRACE_MS
   return active ? REFRESH_GAP_LIVE_MS : REFRESH_GAP_IDLE_MS
 }
 

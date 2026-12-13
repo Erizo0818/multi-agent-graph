@@ -134,13 +134,14 @@ test('reads are debounced and keep a gap, and the last event of a burst is still
   assert.equal(refreshDelay(100_900, 100_000, 1_000), REFRESH_DEBOUNCE_MS)
 })
 
-test('event reads keep the short gap while a Run has work or just had some', () => {
+test('event reads keep the short gap while a worker runs or the Run just changed', () => {
   const now = 10 * POLL_GRACE_MS
   const quiet = { liveDispatches: 0, liveTasks: 0, lastEventAt: now - POLL_GRACE_MS - 1 }
   assert.equal(refreshGap(null, now), REFRESH_GAP_IDLE_MS)
   assert.equal(refreshGap(quiet, now), REFRESH_GAP_IDLE_MS)
   assert.equal(refreshGap({ ...quiet, liveDispatches: 1 }, now), REFRESH_GAP_LIVE_MS)
-  assert.equal(refreshGap({ ...quiet, liveTasks: 1 }, now), REFRESH_GAP_LIVE_MS)
+  // Open tasks alone do not: an abandoned Run keeps them for ever.
+  assert.equal(refreshGap({ ...quiet, liveTasks: 1 }, now), REFRESH_GAP_IDLE_MS)
   // The coordinator may add a round right after one ends.
   assert.equal(refreshGap({ ...quiet, lastEventAt: now - 1_000 }, now), REFRESH_GAP_LIVE_MS)
 })
