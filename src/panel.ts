@@ -1,18 +1,43 @@
 // The panel: draws the graph and drives every read. Orca closes this page when the panel is
-// hidden, so its timers stop with it; the worker has no timer of its own.
+// hidden, so its event subscription and timers stop with it; the worker has no timer of its own.
+//
+// A running Run is followed through `agent.status.changed` events: each burst of events triggers
+// one read. Only the steps of an expanded, running worker are read on a timer. When events cannot
+// be had, or `view.live` says so, the panel polls instead.
 import { layoutRows, type RowLayout } from './lib/layout'
+import {
+  FOLLOW_UP_MAX,
+  FOLLOW_UP_MS,
+  isTransitional,
+  matchDispatch,
+  normalizeAgentEvent,
+  REFRESH_GAP_IDLE_MS,
+  REFRESH_GAP_LIVE_MS,
+  refreshDelay,
+  snapshotSignature,
+  STEPS_EVERY_MS,
+  withAgentHints,
+  type AgentHints
+} from './lib/live'
 import { isDispatchSettled, pollDelay, runLiveness, STATUS_TEXT, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
 import { buildGraph, COORDINATOR, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
-import { normalizeView, toggled, VIEW_KEY, type ViewState } from './lib/view'
+import { normalizeView, toggled, VIEW_KEY, type LiveMode, type ViewState } from './lib/view'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const MID = 13
 const CURVE = 8
 const RUNS_EVERY_MS = 30_000
+/** Running times on screen are redrawn this often; it reads nothing. */
+const UI_TICK_MS = 5_000
+/** While a Run has running work, an event also re-reads the Run list when it is older than this. */
+const RUNS_STALE_MS = 60_000
+const LOG_FLUSH_MS = 300
 const RETRY_BASE_MS = 3_000
 const RETRY_MAX_MS = 30_000
-const CACHE_PREFIX = 'mag:'
+/** Bump the version when a cached shape changes; older entries are dropped on load. */
+const CACHE_PREFIX = 'mag:2:'
+const OLD_CACHE_PREFIX = 'mag:'
 const CACHE_LIMIT = 80
 
 const byId = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -28,6 +53,15 @@ const footText = byId('foot-text')
 const footRight = byId('foot-right')
 
 // ---- local cache: the page reloads every time the panel is shown again -------------------
+
+function dropOldCache(): void {
+  try {
+    const old = Object.keys(localStorage).filter((key) => key.startsWith(OLD_CACHE_PREFIX) && !key.startsWith(CACHE_PREFIX))
+    for (const key of old) localStorage.removeItem(key)
+  } catch {
+    // Nothing to clean up without a store.
+  }
+}
 
 function cacheRead<T>(key: string): T | null {
   try {
@@ -51,11 +85,14 @@ function cacheWrite(key: string, value: unknown, tracked = false): void {
   }
 }
 
+dropOldCache()
+
 // ---- state -----------------------------------------------------------------------------
 
 let view: ViewState = normalizeView(cacheRead('view'))
 let runs: RunInfo[] = cacheRead<RunInfo[]>('runs') ?? []
 let runsLoaded = false
+let runsLoadedAt = 0
 let snapshot: RunSnapshot | null = null
 let steps: Record<string, StepsState> = {}
 let graph: Graph | null = null
@@ -64,7 +101,26 @@ let fails = 0
 let busy = 0
 let nextDelay: number | null = null
 let pollTimer: ReturnType<typeof setTimeout> | undefined
+let runsTimer: ReturnType<typeof setInterval> | undefined
 let saveTimer: ReturnType<typeof setTimeout> | undefined
+/** Whether Orca delivers agent events to this panel (it needs the `agent:read` capability). */
+let eventsOk = false
+let hints: AgentHints = {}
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+let followTimer: ReturnType<typeof setTimeout> | undefined
+let refreshing = false
+/** Why a read is wanted, while one is waiting or running. */
+let dirty: string | null = null
+let lastRefreshStartedAt = 0
+let lastRefreshAt: number | null = null
+let followUps = 0
+/** An event named a worker of this Run since the last read. */
+let matchedSinceRefresh = false
+let stepsTimer: ReturnType<typeof setTimeout> | undefined
+let stepsBusy = false
+let uiTimer: ReturnType<typeof setInterval> | undefined
+let logTimer: ReturnType<typeof setTimeout> | undefined
+let logLines: string[] = []
 let drawnKey = ''
 const pendingSteps = new Set<string>()
 let queue: Promise<void> = Promise.resolve()
@@ -75,7 +131,7 @@ function enqueue(work: () => Promise<void>): Promise<void> {
   return queue
 }
 
-/** Records a failure for the back-off, and plans the next poll either way. */
+/** Records a failure for the back-off, and plans what comes next either way. */
 async function guarded(work: () => Promise<void>): Promise<void> {
   try {
     await work()
@@ -84,9 +140,28 @@ async function guarded(work: () => Promise<void>): Promise<void> {
   } catch (error) {
     fails += 1
     errorText = error instanceof Error ? error.message : String(error)
+    log(`error ${errorText}`)
   }
   schedule()
+  watchSteps()
+  watchClock()
   renderGraph()
+}
+
+/** Sends a line to the worker, which writes it to `orca plugin logs`. Never waits for it. */
+function log(text: string): void {
+  logLines.push(text)
+  if (logTimer !== undefined) return
+  logTimer = setTimeout(() => {
+    logTimer = undefined
+    const lines = logLines
+    logLines = []
+    void orca.plugin.request('log', { lines }).catch(() => undefined)
+  }, LOG_FLUSH_MS)
+}
+
+function liveMode(): LiveMode {
+  return eventsOk && view.live === 'events' ? 'events' : 'poll'
 }
 
 function tracked<T>(work: Promise<T>): Promise<T> {
@@ -122,6 +197,7 @@ async function loadRuns(): Promise<boolean> {
   const answer = await tracked(orca.plugin.request('runs.list'))
   runs = [...answer.runs].sort((a, b) => Number(a.legacy) - Number(b.legacy) || (b.createdAt ?? 0) - (a.createdAt ?? 0))
   runsLoaded = true
+  runsLoadedAt = Date.now()
   cacheWrite('runs', runs)
   renderToolbar()
   renderMenu()
@@ -143,6 +219,7 @@ async function loadRun(mode: 'load' | 'poll' | 'refresh'): Promise<void> {
   if (snapshot?.run.id !== runId) {
     snapshot = runId ? cacheRead<RunSnapshot>(`snap:${runId}`) : null
     steps = {}
+    hints = {}
     pendingSteps.clear()
     render()
   }
@@ -184,8 +261,14 @@ function unsettledStepIds(): string[] {
   })
 }
 
+/** Polling mode only: plans the next poll of the selected Run. */
 function schedule(): void {
   clearTimeout(pollTimer)
+  if (liveMode() !== 'poll') {
+    nextDelay = null
+    renderFoot()
+    return
+  }
   const base = snapshot ? pollDelay(runLiveness(snapshot), Date.now()) : null
   // Why: after a failure wait longer each time, also when there is nothing to poll yet.
   if (fails > 0) nextDelay = Math.min(RETRY_MAX_MS, (base ?? RETRY_BASE_MS) * 2 ** Math.min(fails, 5))
@@ -196,13 +279,169 @@ function schedule(): void {
 
 async function tick(): Promise<void> {
   if (!runsLoaded) await loadRuns()
+  const before = snapshotSignature(snapshot)
   await loadRun('poll')
-  await fetchSteps(unsettledStepIds())
+  lastRefreshAt = Date.now()
+  log(`read reason=poll what=run run=${snapshot?.run.id ?? '-'} changed=${snapshotSignature(snapshot) !== before ? 'yes' : 'no'}`)
+}
+
+// ---- following a running Run through agent events ----------------------------------------
+
+function hasRunningWork(): boolean {
+  if (!snapshot) return false
+  const liveness = runLiveness(snapshot)
+  return liveness.liveDispatches > 0 || liveness.liveTasks > 0
+}
+
+/** Asks for one read soon. Calls made while one waits or runs are folded into the next. */
+function requestRefresh(reason: string): void {
+  dirty = reason
+  armRefresh()
+}
+
+function armRefresh(): void {
+  if (refreshing || refreshTimer !== undefined || dirty === null) return
+  const gap = hasRunningWork() ? REFRESH_GAP_LIVE_MS : REFRESH_GAP_IDLE_MS
+  refreshTimer = setTimeout(runRefresh, refreshDelay(Date.now(), lastRefreshStartedAt, gap))
+}
+
+function runRefresh(): void {
+  refreshTimer = undefined
+  const reason = dirty ?? 'event'
+  dirty = null
+  refreshing = true
+  lastRefreshStartedAt = Date.now()
+  void enqueue(() => eventRefresh(reason)).finally(() => {
+    refreshing = false
+    armRefresh()
+  })
+}
+
+/**
+ * One read after an event. A Run with running work costs one command. With nothing running the
+ * event may mean a new Run, so the Run list is read; the selected Run is read too only while it
+ * was active a short time ago, when its coordinator may still add work.
+ */
+async function eventRefresh(reason: string): Promise<void> {
+  const started = Date.now()
+  const before = snapshotSignature(snapshot)
+  const matched = matchedSinceRefresh
+  matchedSinceRefresh = false
+  let what = 'run'
+  if (hasRunningWork()) {
+    await loadRun('poll')
+    if (Date.now() - runsLoadedAt > RUNS_STALE_MS) {
+      what = 'run+runs'
+      if (await loadRuns()) await loadRun('load')
+    }
+  } else if (await loadRuns()) {
+    what = 'runs+new-run'
+    await loadRun('load')
+  } else if (snapshot && pollDelay(runLiveness(snapshot), Date.now()) !== null) {
+    what = 'runs+run'
+    await loadRun('poll')
+  } else {
+    what = 'runs'
+  }
+  const changed = snapshotSignature(snapshot) !== before
+  lastRefreshAt = Date.now()
+  log(`read reason=${reason} what=${what} run=${snapshot?.run.id ?? '-'} changed=${changed ? 'yes' : 'no'} ms=${lastRefreshAt - started}`)
+  planFollowUp(reason === 'event' && matched && !changed)
+}
+
+/**
+ * An event can arrive before Orca has recorded the change it announces, and a dispatch that was
+ * just created changes state again without an event. Both get a bounded number of extra reads.
+ */
+function planFollowUp(readTooEarly: boolean): void {
+  clearTimeout(followTimer)
+  const transitional = snapshot?.dispatches.some(isTransitional) ?? false
+  if (!transitional && !readTooEarly) {
+    followUps = 0
+    return
+  }
+  if (liveMode() !== 'events' || followUps >= FOLLOW_UP_MAX) return
+  followUps += 1
+  followTimer = setTimeout(() => requestRefresh('follow-up'), FOLLOW_UP_MS)
+}
+
+function onAgentEvent(raw: unknown): void {
+  const event = normalizeAgentEvent(raw)
+  if (!event) return
+  const dispatch = snapshot ? matchDispatch(snapshot.dispatches, event) : null
+  const main = (raw as { mainAgent?: { state?: string; outcome?: string } }).mainAgent
+  log(
+    `event state=${event.state} pane=${event.paneKey} session=${event.sessionId ?? '-'} terminal=${event.terminalId ?? '-'}` +
+      ` workspace=${event.workspaceId ?? '-'} main=${main?.state ?? '-'}/${main?.outcome ?? '-'} at=${event.receivedAt} match=${dispatch?.id ?? 'none'}`
+  )
+  if (dispatch && !isDispatchSettled(dispatch)) {
+    hints[dispatch.id] = { state: event.state, receivedAt: event.receivedAt }
+    matchedSinceRefresh = true
+    render()
+  }
+  if (liveMode() === 'events') requestRefresh('event')
+}
+
+/** Starts hearing agent events. Without the `agent:read` capability the panel polls instead. */
+async function subscribe(): Promise<void> {
+  try {
+    await orca.host.call('events.subscribe', { event: 'agent.status.changed' })
+    orca.on('agent.status.changed', onAgentEvent)
+    eventsOk = true
+  } catch (error) {
+    eventsOk = false
+    log(`subscribe failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  applyMode()
+}
+
+/** Starts the timers of the current mode and stops the other mode's. */
+function applyMode(): void {
+  const mode = liveMode()
+  log(`mode ${mode} (events ${eventsOk ? 'available' : 'unavailable'}, wanted ${view.live})`)
+  clearInterval(runsTimer)
+  runsTimer = undefined
+  if (mode === 'poll') {
+    clearTimeout(refreshTimer)
+    clearTimeout(followTimer)
+    refreshTimer = undefined
+    dirty = null
+    runsTimer = setInterval(() => void enqueue(refreshRuns), RUNS_EVERY_MS)
+  }
+  schedule()
+}
+
+/** Reads the steps of expanded workers that still run, one command each, until none is left. */
+function watchSteps(): void {
+  if (stepsTimer !== undefined || stepsBusy || !unsettledStepIds().length) return
+  stepsTimer = setTimeout(() => {
+    stepsTimer = undefined
+    const ids = unsettledStepIds()
+    if (!ids.length) return
+    stepsBusy = true
+    log(`read reason=steps-timer what=steps count=${ids.length}`)
+    void fetchSteps(ids).finally(() => {
+      stepsBusy = false
+      watchSteps()
+    })
+  }, STEPS_EVERY_MS)
+}
+
+/** Keeps the running times on screen moving while workers run. Reads nothing. */
+function watchClock(): void {
+  const running = snapshot ? runLiveness(snapshot).liveDispatches > 0 : false
+  if (running && uiTimer === undefined) uiTimer = setInterval(render, UI_TICK_MS)
+  if (!running && uiTimer !== undefined) {
+    clearInterval(uiTimer)
+    uiTimer = undefined
+  }
 }
 
 async function refreshAll(): Promise<void> {
+  log('read reason=manual what=runs+run+steps')
   await loadRuns()
   await loadRun('refresh')
+  lastRefreshAt = Date.now()
   for (const dispatchId of Object.keys(steps)) if ('error' in (steps[dispatchId] ?? {})) delete steps[dispatchId]
   await fetchSteps(graph?.wantedSteps ?? [], true)
 }
@@ -210,6 +449,9 @@ async function refreshAll(): Promise<void> {
 async function start(): Promise<void> {
   await loadRuns()
   await loadRun('load')
+  lastRefreshAt = Date.now()
+  log(`read reason=open what=runs+run run=${snapshot?.run.id ?? '-'}`)
+  planFollowUp(false)
 }
 
 async function refreshRuns(): Promise<void> {
@@ -454,6 +696,7 @@ function renderMenu(): void {
 }
 
 function footRightText(live: boolean): string {
+  if (liveMode() === 'events') return lastRefreshAt === null ? '事件触发' : `事件触发 · ${formatClock(lastRefreshAt)}`
   if (nextDelay === null) return ''
   const seconds = Math.round(nextDelay / 1000)
   if (errorText !== null) return `${seconds} 秒后重试`
@@ -487,7 +730,7 @@ function renderFoot(): void {
 }
 
 function render(): void {
-  const build = (): Graph | null => (snapshot ? buildGraph(snapshot, steps, view, Date.now()) : null)
+  const build = (): Graph | null => (snapshot ? buildGraph(withAgentHints(snapshot, hints), steps, view, Date.now()) : null)
   graph = build()
   if (graph) {
     let hydrated = false
@@ -509,6 +752,7 @@ function render(): void {
     for (const dispatchId of missing) pendingSteps.add(dispatchId)
     void enqueue(() => fetchSteps(missing))
   }
+  watchSteps()
 }
 
 // ---- input -----------------------------------------------------------------------------
@@ -557,8 +801,10 @@ async function adoptStoredView(): Promise<void> {
   const stored = normalizeView(await orca.storage.get(VIEW_KEY).catch(() => null))
   if (stored.rev <= view.rev) return
   const runChanged = stored.runId !== view.runId
+  const modeChanged = stored.live !== view.live
   view = stored
   cacheWrite('view', { ...view, menu: null })
+  if (modeChanged) applyMode()
   render()
   scroller.scrollTop = view.scrollTop
   if (runChanged) {
@@ -580,4 +826,4 @@ render()
 scroller.scrollTop = view.scrollTop
 void adoptStoredView()
 void enqueue(start)
-setInterval(() => void enqueue(refreshRuns), RUNS_EVERY_MS)
+void subscribe()
