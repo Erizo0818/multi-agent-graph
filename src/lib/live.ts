@@ -1,0 +1,100 @@
+// How the panel follows a running Run. An `agent.status.changed` event is a hint that something
+// changed: it triggers one read. It is not the change itself, so the read decides what is shown.
+import { isDispatchSettled, type DispatchInfo, type RunSnapshot } from './model'
+
+export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
+
+/** The fields of an `agent.status.changed` payload the panel uses. The agent's title is left out. */
+export type AgentEvent = {
+  paneKey: string
+  sessionId: string | null
+  terminalId: string | null
+  workspaceId: string | null
+  state: AgentState
+  receivedAt: number
+}
+
+/** The newest agent state seen for a dispatch, by dispatch id. */
+export type AgentHints = Record<string, { state: AgentState; receivedAt: number }>
+
+/** Events arrive in bursts: wait this long after one before reading. */
+export const REFRESH_DEBOUNCE_MS = 400
+/** The shortest time between two event-triggered reads of a Run with running workers. */
+export const REFRESH_GAP_LIVE_MS = 1_000
+/** The same while nothing runs, when an event can only mean a new Run or new work. */
+export const REFRESH_GAP_IDLE_MS = 5_000
+/** A read can come before Orca has recorded the change: look again after this long. */
+export const FOLLOW_UP_MS = 2_000
+export const FOLLOW_UP_MAX = 5
+/** How often the steps of an expanded, running worker are read again. */
+export const STEPS_EVERY_MS = 3_000
+
+const STATES = new Set(['working', 'blocked', 'waiting', 'done'])
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null
+}
+
+export function normalizeAgentEvent(raw: unknown): AgentEvent | null {
+  if (!raw || typeof raw !== 'object') return null
+  const fields = raw as Record<string, unknown>
+  if (typeof fields.paneKey !== 'string' || typeof fields.state !== 'string' || !STATES.has(fields.state)) return null
+  return {
+    paneKey: fields.paneKey,
+    sessionId: textOrNull(fields.sessionId),
+    terminalId: textOrNull(fields.terminalId),
+    workspaceId: textOrNull(fields.workspaceId),
+    state: fields.state as AgentState,
+    receivedAt: typeof fields.receivedAt === 'number' ? fields.receivedAt : Date.now()
+  }
+}
+
+function sameAgent(dispatch: DispatchInfo, event: Pick<AgentEvent, 'paneKey' | 'sessionId'>): boolean {
+  if (dispatch.paneKey && dispatch.paneKey === event.paneKey) return true
+  if (!dispatch.sessionId) return false
+  return dispatch.sessionId === event.sessionId || event.paneKey.includes(dispatch.sessionId)
+}
+
+/** The dispatch whose agent an event is about: a running one first, else the newest. */
+export function matchDispatch(dispatches: DispatchInfo[], event: Pick<AgentEvent, 'paneKey' | 'sessionId'>): DispatchInfo | null {
+  const same = dispatches.filter((dispatch) => sameAgent(dispatch, event))
+  const newestFirst = [...same].sort((a, b) => (b.dispatchedAt ?? 0) - (a.dispatchedAt ?? 0))
+  return newestFirst.find((dispatch) => !isDispatchSettled(dispatch)) ?? newestFirst[0] ?? null
+}
+
+/**
+ * Shows an agent state that is newer than the snapshot, or fills in one the snapshot lacks.
+ * `done` is left to the next read: it says the turn ended, not how the dispatch ended.
+ */
+export function withAgentHints(snapshot: RunSnapshot, hints: AgentHints): RunSnapshot {
+  let changed = false
+  const dispatches = snapshot.dispatches.map((dispatch) => {
+    const hint = hints[dispatch.id]
+    if (!hint || hint.state === 'done' || isDispatchSettled(dispatch) || dispatch.activity === hint.state) return dispatch
+    if (hint.receivedAt <= snapshot.fetchedAt && dispatch.activity !== 'unknown') return dispatch
+    changed = true
+    return { ...dispatch, activity: hint.state }
+  })
+  return changed ? { ...snapshot, dispatches } : snapshot
+}
+
+/** A dispatch that was just created: its state changes again soon, with no event to say so. */
+export function isTransitional(dispatch: Pick<DispatchInfo, 'status' | 'workerState'>): boolean {
+  if (isDispatchSettled(dispatch)) return false
+  return dispatch.status === 'pending' || dispatch.workerState === 'starting' || dispatch.workerState === 'start_unknown'
+}
+
+/** Milliseconds to wait before an event-triggered read: debounced, and never closer than `gap` to the last one. */
+export function refreshDelay(now: number, lastStartedAt: number, gap: number): number {
+  return Math.max(REFRESH_DEBOUNCE_MS, lastStartedAt + gap - now)
+}
+
+/** What a read saw, as text: two equal signatures mean nothing the graph shows has changed. */
+export function snapshotSignature(snapshot: RunSnapshot | null): string {
+  if (!snapshot) return ''
+  const tasks = snapshot.tasks.map((task) => `${task.id}:${task.status}`).join(',')
+  const dispatches = snapshot.dispatches
+    .map((dispatch) => `${dispatch.id}:${dispatch.status}:${dispatch.workerState}:${dispatch.activity}:${dispatch.needsAction ? 1 : 0}`)
+    .join(',')
+  return `${snapshot.run.id}|${tasks}|${dispatches}`
+}
