@@ -1,0 +1,130 @@
+import { assert, test } from 'orca/testing'
+import { dispatchStatus, isDispatchSettled } from './model'
+import { compactMessage, listSignature, mergeMessages, normalizeDispatch, normalizeRun, normalizeTask, reportSubject } from './normalize'
+import { normalizeView, toggled } from './view'
+
+test('tasks: deps and result are JSON text, times are UTC', () => {
+  const raw = {
+    id: 'task_2',
+    display_name: '复核 D：复核改动',
+    status: 'completed',
+    deps: '["task_a","task_b"]',
+    result: '{"outcome":"succeeded","subject":"没有问题"}',
+    created_at: '2026-12-13 20:51:11',
+    completed_at: '2026-12-13T20:54:05.594Z'
+  }
+  assert.deepEqual(normalizeTask(raw), {
+    id: 'task_2',
+    name: '复核 D：复核改动',
+    status: 'completed',
+    deps: ['task_a', 'task_b'],
+    createdAt: Date.UTC(2026, 11, 13, 20, 51, 11),
+    completedAt: Date.UTC(2026, 11, 13, 20, 54, 5, 594)
+  })
+  assert.equal(reportSubject(raw), '没有问题')
+  assert.equal(reportSubject({ result: null }), null)
+  assert.deepEqual(normalizeTask({ id: 't', deps: 'not json' }).deps, [])
+})
+
+test('runs: the legacy Run and a missing objective do not break', () => {
+  assert.deepEqual(normalizeRun({ id: 'run_legacy_local', objective: 'Legacy', legacy: 1, created_at: '2026-12-08T06:39:27Z' }), {
+    id: 'run_legacy_local',
+    objective: 'Legacy',
+    createdAt: Date.UTC(2026, 11, 8, 6, 39, 27),
+    updatedAt: null,
+    legacy: true
+  })
+  assert.equal(normalizeRun({ id: 'run_x' }).objective, 'run_x')
+})
+
+const ROW = {
+  dispatchId: 'ctx_1',
+  taskId: 'task_1',
+  workerState: 'succeeded',
+  dispatchStatus: 'completed',
+  projection: { stage: { activity: 'unknown' }, outcome: 'succeeded', attention: { requiresAction: false } }
+}
+const SHOW = {
+  dispatch: {
+    id: 'ctx_1',
+    status: 'completed',
+    dispatchedAt: '2026-12-13 20:44:14',
+    completedAt: '2026-12-13T20:48:25.401Z',
+    retryOfDispatchId: null,
+    followUpOf: null,
+    lastFailure: null
+  },
+  worker: { worktreeId: 'wt1::/work/app', startOptions: { agent: 'antigravity' } }
+}
+
+test('dispatches: the list row gives the states, worker-show gives the times', () => {
+  const dispatch = normalizeDispatch(ROW, SHOW, 'report')
+  assert.equal(dispatch.dispatchedAt, Date.UTC(2026, 11, 13, 20, 44, 14))
+  assert.equal(dispatch.completedAt, Date.UTC(2026, 11, 13, 20, 48, 25, 401))
+  assert.equal(dispatch.root, '/work/app')
+  assert.equal(dispatch.agent, 'antigravity')
+  assert.equal(dispatch.reportSubject, 'report')
+  assert.equal(isDispatchSettled(dispatch), true)
+  assert.equal(dispatchStatus(dispatch), 'done')
+})
+
+test('dispatches: a row that is newer than its worker-show still reads as settled', () => {
+  const stale = { ...SHOW, dispatch: { ...SHOW.dispatch, status: 'dispatched', completedAt: null }, worker: { ...SHOW.worker, updatedAt: '2026-12-13T20:48:26Z' } }
+  const dispatch = normalizeDispatch(ROW, stale)
+  assert.equal(dispatch.status, 'completed')
+  assert.equal(dispatch.completedAt, Date.UTC(2026, 11, 13, 20, 48, 26))
+})
+
+test('dispatches: statuses while running and after a failure', () => {
+  const running = { ...ROW, workerState: 'ready', dispatchStatus: 'dispatched' }
+  const withActivity = (activity: string, requiresAction = false) =>
+    dispatchStatus(normalizeDispatch({ ...running, projection: { stage: { activity }, attention: { requiresAction } } }, undefined))
+  assert.equal(withActivity('working'), 'running')
+  assert.equal(withActivity('unknown'), 'running')
+  assert.equal(withActivity('blocked'), 'blocked')
+  assert.equal(withActivity('working', true), 'blocked')
+  assert.equal(withActivity('waiting'), 'waiting')
+  assert.equal(withActivity('done'), 'idle')
+  const failed = normalizeDispatch({ ...ROW, workerState: 'failed', dispatchStatus: 'failed' }, { dispatch: { lastFailure: { message: 'agent exited' } } })
+  assert.equal(dispatchStatus(failed), 'failed')
+  assert.equal(failed.failure, 'agent exited')
+  assert.equal(dispatchStatus(normalizeDispatch({ ...ROW, workerState: 'failed', dispatchStatus: 'circuit_broken' }, undefined)), 'failed')
+  assert.equal(dispatchStatus(normalizeDispatch({ ...ROW, workerState: 'stopped', dispatchStatus: 'failed' }, undefined)), 'cancelled')
+  // A follow-up reference may be an id or an object that carries one.
+  assert.equal(normalizeDispatch(ROW, { dispatch: { followUpOf: { dispatchId: 'ctx_0' } } }).followUpOf, 'ctx_0')
+  assert.equal(normalizeDispatch(ROW, { dispatch: { followUpOf: 'ctx_0' } }).followUpOf, 'ctx_0')
+})
+
+test('the list signature changes with the states only', () => {
+  assert.equal(listSignature(ROW), 'succeeded|completed')
+  assert.equal(listSignature({ ...ROW, projection: { liveness: { observedAt: 1 } } }), listSignature(ROW))
+  assert.ok(listSignature({ ...ROW, workerState: 'ready', dispatchStatus: 'dispatched' }) !== listSignature(ROW))
+})
+
+test('transcript messages: tool output is dropped, long text is clipped, reads are merged by id', () => {
+  const message = compactMessage({
+    id: 'm1',
+    timestamp: 5,
+    role: 'assistant',
+    blocks: [
+      { type: 'tool-call', name: 'execute', input: { command: 'x'.repeat(9000) }, state: 'completed', callId: 'c' },
+      { type: 'tool-result', output: 'huge', callId: 'c' },
+      { type: 'text', text: 'ok' }
+    ],
+    from: { orchestration: { message: 'task', dispatchId: 'ctx_1', runId: 'run_1' } }
+  })
+  assert.deepEqual(message.blocks?.map((block) => block.type), ['tool-call', 'text'])
+  assert.equal((message.blocks?.[0].input as { command: string }).command.length, 4000)
+  assert.deepEqual(message.from, { orchestration: { message: 'task', dispatchId: 'ctx_1' } })
+  const older = [1, 2, 3].map((n) => compactMessage({ id: `m${n}`, timestamp: n, role: 'assistant', blocks: [] }))
+  const newer = [3, 4].map((n) => compactMessage({ id: `m${n}`, timestamp: n, role: 'assistant', blocks: [] }))
+  assert.deepEqual(mergeMessages(older, newer).map((item) => item.id), ['m1', 'm2', 'm3', 'm4'])
+})
+
+test('the stored view is cleaned up', () => {
+  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, scrollTop: 0, menu: null, rev: 0 })
+  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', rev: 7, extra: true })
+  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, scrollTop: 121, menu: 'workers', rev: 7 })
+  assert.deepEqual(toggled(['a', 'b'], 'a'), ['b'])
+  assert.deepEqual(toggled(['b'], 'a'), ['b', 'a'])
+})

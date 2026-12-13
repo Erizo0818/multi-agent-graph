@@ -1,0 +1,56 @@
+// What the panel remembers between loads. The page closes whenever the panel is hidden, so this
+// lives in the plugin's storage.
+
+export type ViewState = {
+  /** The selected Run; null selects the newest one. */
+  runId: string | null
+  /** Hidden lanes (task ids). */
+  hidden: string[]
+  /** Dispatches expanded to steps. */
+  expanded: string[]
+  /** Rows whose detail block is open. */
+  open: string[]
+  /** Expand everything. */
+  detail: boolean
+  scrollTop: number
+  /** The open toolbar menu. */
+  menu: 'run' | 'workers' | null
+  /** When this view was written; the newer of two copies wins. */
+  rev: number
+}
+
+export const VIEW_KEY = 'view'
+
+export const DEFAULT_VIEW: ViewState = {
+  runId: null,
+  hidden: [],
+  expanded: [],
+  open: [],
+  detail: false,
+  scrollTop: 0,
+  menu: null,
+  rev: 0
+}
+
+function strings(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((item): item is string => typeof item === 'string'))].slice(-limit)
+}
+
+export function normalizeView(value: unknown): ViewState {
+  const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  return {
+    runId: typeof raw.runId === 'string' && raw.runId ? raw.runId : null,
+    hidden: strings(raw.hidden, 200),
+    expanded: strings(raw.expanded, 100),
+    open: strings(raw.open, 300),
+    detail: raw.detail === true,
+    scrollTop: typeof raw.scrollTop === 'number' && raw.scrollTop > 0 ? Math.round(raw.scrollTop) : 0,
+    menu: raw.menu === 'run' || raw.menu === 'workers' ? raw.menu : null,
+    rev: typeof raw.rev === 'number' && raw.rev > 0 ? raw.rev : 0
+  }
+}
+
+export function toggled(list: string[], item: string): string[] {
+  return list.includes(item) ? list.filter((other) => other !== item) : [...list, item]
+}
