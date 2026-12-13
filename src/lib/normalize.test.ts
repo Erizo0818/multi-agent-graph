@@ -140,10 +140,11 @@ test('transcript messages: tool output is dropped, long text is clipped, reads a
 })
 
 test('the stored view is cleaned up', () => {
-  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, scrollTop: 0, menu: null, live: 'events', rev: 0 })
-  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', live: 'poll', rev: 7, extra: true })
-  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, scrollTop: 121, menu: 'workers', live: 'poll', rev: 7 })
+  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, scrollTop: 0, menu: null, live: 'events', debug: false, rev: 0 })
+  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', live: 'poll', debug: true, rev: 7, extra: true })
+  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, scrollTop: 121, menu: 'workers', live: 'poll', debug: true, rev: 7 })
   assert.equal(normalizeView({ live: 'other' }).live, 'events')
+  assert.equal(normalizeView({ debug: 'yes' }).debug, false)
   assert.deepEqual(toggled(['a', 'b'], 'a'), ['b'])
   assert.deepEqual(toggled(['b'], 'a'), ['b', 'a'])
 })

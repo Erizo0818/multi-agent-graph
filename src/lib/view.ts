@@ -17,6 +17,11 @@ export type ViewState = {
   menu: 'run' | 'workers' | null
   /** How a running Run is followed: agent status events, or polling when those do not arrive. */
   live: LiveMode
+  /**
+   * Log every agent event in full. Off by default: the lines name panes, sessions and workspaces
+   * of every agent in Orca, also of those that are not part of an orchestration.
+   */
+  debug: boolean
   /** When this view was written; the newer of two copies wins. */
   rev: number
 }
@@ -34,6 +39,7 @@ export const DEFAULT_VIEW: ViewState = {
   scrollTop: 0,
   menu: null,
   live: 'events',
+  debug: false,
   rev: 0
 }
 
@@ -53,6 +59,7 @@ export function normalizeView(value: unknown): ViewState {
     scrollTop: typeof raw.scrollTop === 'number' && raw.scrollTop > 0 ? Math.round(raw.scrollTop) : 0,
     menu: raw.menu === 'run' || raw.menu === 'workers' ? raw.menu : null,
     live: raw.live === 'poll' ? 'poll' : 'events',
+    debug: raw.debug === true,
     rev: typeof raw.rev === 'number' && raw.rev > 0 ? raw.rev : 0
   }
 }

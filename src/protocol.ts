@@ -18,7 +18,7 @@ export type Diag = {
   /** The worker's process, to find it in `ps`, and the CPU time it has used, in microseconds. */
   pid: number
   cpu: { user: number; system: number }
-  /** The newest lines the panel and worker logged: each agent event and each read. */
+  /** The newest lines the panel and worker logged: each read, and agent events (all of them only with `view.debug`). */
   log: { at: number; text: string }[]
   /** The cached snapshot of the Run named in `peek`, cut down to states. Reading it runs no command. */
   peek: PeekedRun | null

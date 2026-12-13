@@ -396,11 +396,17 @@ function onAgentEvent(raw: unknown): void {
   const event = normalizeAgentEvent(raw)
   if (!event) return
   const dispatch = snapshot ? matchDispatch(snapshot.dispatches, event) : null
-  const main = (raw as { mainAgent?: { state?: string; outcome?: string } }).mainAgent
-  log(
-    `event state=${event.state} pane=${event.paneKey} session=${event.sessionId ?? '-'} terminal=${event.terminalId ?? '-'}` +
-      ` workspace=${event.workspaceId ?? '-'} main=${main?.state ?? '-'}/${main?.outcome ?? '-'} at=${event.receivedAt} match=${dispatch?.id ?? 'none'}`
-  )
+  // Why: events come from every agent in Orca. Without the debug switch only an event of this
+  // Run's own workers is logged, and nothing that names a pane, session or workspace.
+  if (view.debug) {
+    const main = (raw as { mainAgent?: { state?: string; outcome?: string } }).mainAgent
+    log(
+      `event state=${event.state} pane=${event.paneKey} session=${event.sessionId ?? '-'} terminal=${event.terminalId ?? '-'}` +
+        ` workspace=${event.workspaceId ?? '-'} main=${main?.state ?? '-'}/${main?.outcome ?? '-'} at=${event.receivedAt} match=${dispatch?.id ?? 'none'}`
+    )
+  } else if (dispatch) {
+    log(`event state=${event.state} match=${dispatch.id}`)
+  }
   if (dispatch && !isDispatchSettled(dispatch)) {
     hints[dispatch.id] = { state: event.state, receivedAt: event.receivedAt }
     matchedSinceRefresh = true

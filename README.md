@@ -74,10 +74,20 @@ orca plugin dev request local.mag view.set --data '{"live":"poll"}'
 
 ### 排查
 
-面板收到的每个事件和每次读取都写进插件日志：
+每次读取都写进插件日志，带原因和是否读到变化：
 
 ```sh
 orca plugin logs local.mag
+```
+
+事件默认只记对上了当前 Run 的 worker 的那些，一行只有状态和派发 id。Orca 里所有 agent 的事件都会送到面板，包括和编排无关的 agent，所以完整的事件行（pane key、会话 id、workspace id）默认不记。排查事件问题时打开调试开关，用完关掉：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"debug":true}'
+```
+
+```sh
+orca plugin dev request local.mag view.set --data '{"debug":false}'
 ```
 
 ## 已知限制
