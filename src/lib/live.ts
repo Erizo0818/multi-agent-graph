@@ -1,6 +1,6 @@
 // How the panel follows a running Run. An `agent.status.changed` event is a hint that something
 // changed: it triggers one read. It is not the change itself, so the read decides what is shown.
-import { isDispatchSettled, type DispatchInfo, type RunSnapshot } from './model'
+import { isDispatchSettled, POLL_GRACE_MS, type DispatchInfo, type Liveness, type RunSnapshot } from './model'
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 
@@ -24,8 +24,11 @@ export const REFRESH_DEBOUNCE_MS = 400
  * the polling pace, so following events never costs more than polling would.
  */
 export const REFRESH_GAP_LIVE_MS = 3_000
-/** The same while nothing runs, when an event can only mean a new Run or new work. */
-export const REFRESH_GAP_IDLE_MS = 5_000
+/**
+ * The same while nothing runs. Any agent at work in Orca sends events, also outside a Run, and
+ * each read then only looks for a new Run, so the pace is slow.
+ */
+export const REFRESH_GAP_IDLE_MS = 15_000
 /** A read can come before Orca has recorded the change: look again after this long. */
 export const FOLLOW_UP_MS = 2_000
 export const FOLLOW_UP_MAX = 5
@@ -88,6 +91,13 @@ export function isTransitional(dispatch: Pick<DispatchInfo, 'status' | 'workerSt
 }
 
 /** Milliseconds to wait before an event-triggered read: debounced, and never closer than `gap` to the last one. */
+/** The gap to keep between event reads: short while the Run has work or had some a moment ago. */
+export function refreshGap(liveness: Liveness | null, now: number): number {
+  if (!liveness) return REFRESH_GAP_IDLE_MS
+  const active = liveness.liveDispatches > 0 || liveness.liveTasks > 0 || now - liveness.lastEventAt < POLL_GRACE_MS
+  return active ? REFRESH_GAP_LIVE_MS : REFRESH_GAP_IDLE_MS
+}
+
 export function refreshDelay(now: number, lastStartedAt: number, gap: number): number {
   return Math.max(REFRESH_DEBOUNCE_MS, lastStartedAt + gap - now)
 }

@@ -11,9 +11,8 @@ import {
   isTransitional,
   matchDispatch,
   normalizeAgentEvent,
-  REFRESH_GAP_IDLE_MS,
-  REFRESH_GAP_LIVE_MS,
   refreshDelay,
+  refreshGap,
   snapshotSignature,
   STEPS_EVERY_MS,
   withAgentHints,
@@ -301,7 +300,7 @@ function requestRefresh(reason: string): void {
 
 function armRefresh(): void {
   if (refreshing || refreshTimer !== undefined || dirty === null) return
-  const gap = hasRunningWork() ? REFRESH_GAP_LIVE_MS : REFRESH_GAP_IDLE_MS
+  const gap = refreshGap(snapshot ? runLiveness(snapshot) : null, Date.now())
   refreshTimer = setTimeout(runRefresh, refreshDelay(Date.now(), lastRefreshStartedAt, gap))
 }
 

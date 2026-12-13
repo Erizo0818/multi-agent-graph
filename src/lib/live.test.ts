@@ -4,11 +4,14 @@ import {
   matchDispatch,
   normalizeAgentEvent,
   REFRESH_DEBOUNCE_MS,
+  REFRESH_GAP_IDLE_MS,
+  REFRESH_GAP_LIVE_MS,
   refreshDelay,
+  refreshGap,
   snapshotSignature,
   withAgentHints
 } from './live'
-import { dispatchStatus, type DispatchInfo, type RunSnapshot } from './model'
+import { dispatchStatus, POLL_GRACE_MS, type DispatchInfo, type RunSnapshot } from './model'
 
 const SESSION_A = 'aaaaaaaa-1111-2222-3333-444444444444'
 const SESSION_B = 'bbbbbbbb-1111-2222-3333-444444444444'
@@ -129,6 +132,17 @@ test('reads are debounced and keep a gap, and the last event of a burst is still
   assert.equal(refreshDelay(100_300, 100_000, 5_000), 4_700)
   // The gap has almost passed: the debounce is the floor.
   assert.equal(refreshDelay(100_900, 100_000, 1_000), REFRESH_DEBOUNCE_MS)
+})
+
+test('event reads keep the short gap while a Run has work or just had some', () => {
+  const now = 10 * POLL_GRACE_MS
+  const quiet = { liveDispatches: 0, liveTasks: 0, lastEventAt: now - POLL_GRACE_MS - 1 }
+  assert.equal(refreshGap(null, now), REFRESH_GAP_IDLE_MS)
+  assert.equal(refreshGap(quiet, now), REFRESH_GAP_IDLE_MS)
+  assert.equal(refreshGap({ ...quiet, liveDispatches: 1 }, now), REFRESH_GAP_LIVE_MS)
+  assert.equal(refreshGap({ ...quiet, liveTasks: 1 }, now), REFRESH_GAP_LIVE_MS)
+  // The coordinator may add a round right after one ends.
+  assert.equal(refreshGap({ ...quiet, lastEventAt: now - 1_000 }, now), REFRESH_GAP_LIVE_MS)
 })
 
 test('the signature changes with what the graph shows, not with when it was read', () => {
