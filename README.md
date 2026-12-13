@@ -97,6 +97,25 @@ orca plugin dev load .
 
 第一次 `dev load` 会返回 `approval_required`，并列出访问项和指纹。确认访问项后，加 `--approve <指纹>` 再执行一次。
 
+### 类型检查
+
+Orca 的类型定义不在仓库里。先把它们写进 `.orca/types`（`dev load` 也会写）：
+
+```sh
+orca plugin types .
+```
+
+插件没有自己的 `node_modules`。类型检查借用一个装有 `typescript` 和 `@types/node` 的 `node_modules`，比如一份装过依赖的 Orca 源码。worker 用到 `process` 和 `node:child_process`，所以需要 Node 的类型。把 `ORCA_SRC` 换成那份源码的路径：
+
+```sh
+ORCA_SRC=/path/to/orca
+"$ORCA_SRC/node_modules/.bin/tsc" -p tsconfig.json --noEmit --skipLibCheck \
+  --typeRoots ".orca/types,$ORCA_SRC/node_modules/@types" \
+  --types "orca,orca-host,orca-frame,orca-worker,orca-services,orca-testing,node"
+```
+
+没有输出、退出码是 0 就是通过。只执行 `tsc -p tsconfig.json --noEmit` 会报找不到 `process`，因为 `.orca/types` 里没有 Node 的类型。
+
 只验证取数时用 `orca plugin dev request`，它不改变 Orca 的界面：
 
 ```sh
