@@ -100,15 +100,18 @@ function firstSentence(text: string): string {
   return clip(trimmed.split(/(?<=[.!?。！？])\s/)[0].replace(/\s+/g, ' '), 150)
 }
 
-/** A command that first puts a here-document into a variable, the way workers write a report. */
-const REPORT_BODY = /(?:^|[;&|\n])\s*[A-Za-z_]\w*="?\$\(cat\s*<</
+/** A command that first puts quoted text or a command's output into a variable, the way workers write a report. */
+const BODY_FIRST = /(?:^|[;&|])\s*[A-Za-z_]\w*=(?:["']|\$\()/
+/** How Orca ends a command it has cut short. */
+const CUT_SHORT = /…\s*\(truncated\)$/
 
 function isReport(tools: RawTool[]): boolean {
   const commands = tools.filter((tool) => tool.kind === 'exec')
   if (commands.some((tool) => /orchestration\s+send\b/.test(tool.full) && /worker_done/.test(tool.full))) return true
-  // Why: Orca cuts a long command short, and the `send` comes after the report body.
+  // Why: Orca cuts a long command short, and the `send` comes after the report body. A command
+  // that is shown whole and has no `send` is not a report.
   const last = tools[tools.length - 1]
-  return Boolean(last && last.kind === 'exec' && REPORT_BODY.test(last.full))
+  return Boolean(last && last.kind === 'exec' && CUT_SHORT.test(last.full) && BODY_FIRST.test(last.full))
 }
 
 function labelOf(step: RawStep): { label: string; mono: boolean } {

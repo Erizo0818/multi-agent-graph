@@ -90,6 +90,14 @@ test('labels: single read, mixed tools, several commands, report, saved output',
       // Orca cut this command before its `orca orchestration send`.
       call('execute', { command: 'cd docs && body="$(cat <<\'EOF\'\nall files checked\n… (truncated)' }),
       reasoning('seven'),
+      call('execute', { command: "BODY='checked all 11 files, one problem found\n… (truncated)" }),
+      reasoning('eight'),
+      // Shown whole and without a `send`: not a report.
+      call('execute', { command: 'note="$(cat <<\'EOF\'\nhello\nEOF\n)"; echo "$note"' }),
+      reasoning('nine'),
+      // Cut short, but the assignment is a plain setting in front of a command.
+      call('execute', { command: 'NODE_ENV=production node build.js --all … (truncated)' }),
+      reasoning('ten'),
       call('execute', { command: 'body_count=3; echo "$(cat notes.txt)"' })
     ],
     { root: ROOT }
@@ -103,6 +111,9 @@ test('labels: single read, mixed tools, several commands, report, saved output',
       '发送 worker_done 报告',
       '读上一条命令的完整输出',
       '发送 worker_done 报告',
+      '发送 worker_done 报告',
+      'note="$(cat <<\'EOF\' hello EOF )"; echo "$note"',
+      'NODE_ENV=production node build.js --all … (truncated)',
       'body_count=3; echo "$(cat notes.txt)"'
     ]
   )
