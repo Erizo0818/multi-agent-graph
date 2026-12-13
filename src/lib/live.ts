@@ -19,8 +19,11 @@ export type AgentHints = Record<string, { state: AgentState; receivedAt: number 
 
 /** Events arrive in bursts: wait this long after one before reading. */
 export const REFRESH_DEBOUNCE_MS = 400
-/** The shortest time between two event-triggered reads of a Run with running workers. */
-export const REFRESH_GAP_LIVE_MS = 1_000
+/**
+ * The shortest time between two event-triggered reads of a Run with running workers. It equals
+ * the polling pace, so following events never costs more than polling would.
+ */
+export const REFRESH_GAP_LIVE_MS = 3_000
 /** The same while nothing runs, when an event can only mean a new Run or new work. */
 export const REFRESH_GAP_IDLE_MS = 5_000
 /** A read can come before Orca has recorded the change: look again after this long. */
