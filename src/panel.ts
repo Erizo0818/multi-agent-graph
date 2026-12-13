@@ -18,7 +18,7 @@ import {
   withAgentHints,
   type AgentHints
 } from './lib/live'
-import { isDispatchSettled, pollDelay, runLiveness, STATUS_TEXT, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
+import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, STATUS_TEXT, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
 import { buildGraph, COORDINATOR, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
 import { normalizeView, toggled, VIEW_KEY, type LiveMode, type ViewState } from './lib/view'
@@ -123,6 +123,7 @@ let stepsBusy = false
 let uiTimer: ReturnType<typeof setInterval> | undefined
 let beatTimer: ReturnType<typeof setInterval> | undefined
 let beat = 0
+let footTimer: ReturnType<typeof setTimeout> | undefined
 let logTimer: ReturnType<typeof setTimeout> | undefined
 let logLines: string[] = []
 let drawnKey = ''
@@ -727,6 +728,7 @@ function footRightText(live: boolean): string {
 }
 
 function renderFoot(): void {
+  clearTimeout(footTimer)
   const summary = graph?.summary
   let text = ''
   let color = 'var(--idle)'
@@ -739,10 +741,14 @@ function renderFoot(): void {
     } else if (summary.rounds === 0) {
       text = `${summary.tasks} 个任务 · 还没有派发`
     } else {
-      color = 'var(--done)'
-      text = `已结束 · ${summary.tasks} 个任务 · ${summary.rounds} 轮`
+      // Why: Orca keeps no "ended" state for a Run. Right after a round its coordinator may add another.
+      const sinceEnd = summary.endedAt === null ? null : Date.now() - summary.endedAt
+      const open = summary.liveTasks > 0 || (sinceEnd !== null && sinceEnd < POLL_GRACE_MS)
+      if (!open) color = 'var(--done)'
+      text = `${open ? '没有 worker 在跑' : '已结束'} · ${summary.tasks} 个任务 · ${summary.rounds} 轮`
       if (summary.startedAt !== null && summary.endedAt !== null) text += ` · 用时 ${formatDuration(summary.endedAt - summary.startedAt)}`
       if (summary.liveTasks > 0) text += ` · ${summary.liveTasks} 个任务未完成`
+      if (summary.liveTasks === 0 && open && sinceEnd !== null) footTimer = setTimeout(renderFoot, POLL_GRACE_MS - sinceEnd + 100)
     }
   }
   footDot.style.background = color
