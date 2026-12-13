@@ -1,0 +1,253 @@
+import { assert, test } from 'orca/testing'
+import { layoutRows } from './layout'
+import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
+import { buildGraph, COORDINATOR, laneTags, shortName, type ViewOptions } from './rows'
+import type { Step } from './steps'
+
+const T0 = Date.UTC(2026, 11, 13, 20, 43, 39)
+const at = (seconds: number, millis = 0): number => T0 + seconds * 1000 + millis
+const VIEW: ViewOptions = { hidden: [], expanded: [], open: [], detail: false }
+
+function task(id: string, name: string, deps: string[] = [], status = 'completed'): TaskInfo {
+  return { id, name, status, deps, createdAt: T0, completedAt: null }
+}
+
+function dispatch(id: string, taskId: string, start: number, end: number | null, extra: Partial<DispatchInfo> = {}): DispatchInfo {
+  return {
+    id,
+    taskId,
+    status: end === null ? 'dispatched' : 'completed',
+    workerState: end === null ? 'ready' : 'succeeded',
+    activity: end === null ? 'working' : 'unknown',
+    outcome: null,
+    needsAction: false,
+    dispatchedAt: start,
+    completedAt: end,
+    retryOf: null,
+    followUpOf: null,
+    agent: 'antigravity',
+    root: '/work',
+    progressNote: null,
+    failure: null,
+    reportSubject: end === null ? null : `${id} done`,
+    ...extra
+  }
+}
+
+function snapshotOf(tasks: TaskInfo[], dispatches: DispatchInfo[]): RunSnapshot {
+  return { run: { id: 'run_1', objective: 'Review', createdAt: T0, updatedAt: T0, legacy: false }, tasks, dispatches, fetchedAt: at(700), changedAt: 0 }
+}
+
+/** Three reviews dispatched together, then a check that depends on them. */
+function reviewRun(): RunSnapshot {
+  return snapshotOf(
+    [
+      task('tA', '审查 A：src/api/'),
+      task('tB', '审查 B：src/ui/'),
+      task('tC', '审查 C：tests/'),
+      task('tD', '复核 D：复核改动', ['tA', 'tB', 'tC'])
+    ],
+    [
+      // Newest first, as `worker-list` returns them.
+      dispatch('cD', 'tD', at(456), at(626, 594)),
+      dispatch('cC', 'tC', at(35), at(349, 732)),
+      dispatch('cB', 'tB', at(35), at(426, 596)),
+      dispatch('cA', 'tA', at(35), at(286, 401))
+    ]
+  )
+}
+
+function step(ts: number, label: string, toolCount = 1): Step {
+  return { ts, end: ts, kind: 'step', label, mono: false, think: '', text: '', tools: [], toolCount }
+}
+
+function stepsOf(dispatchId: string, steps: Step[], truncated = false): StepsResult {
+  return { dispatchId, source: 'transcript', steps, truncated, messageCount: steps.length, final: true, fetchedAt: 0 }
+}
+
+const summary = (snapshot: RunSnapshot, view: ViewOptions = VIEW, steps = {}): string[] =>
+  buildGraph(snapshot, steps, view).rows.map((row) => `${row.lane === COORDINATOR ? 'O' : row.lane} ${row.kind} ${row.label}`)
+
+test('short names and lane tags', () => {
+  assert.equal(shortName('审查 A：src/api/'), '审查 A')
+  assert.equal(shortName('A组: docs'), 'A组')
+  assert.equal(shortName('一个没有冒号而且非常非常长的任务名字'), '一个没有冒号而且非常非…')
+  assert.deepEqual(laneTags(['审查 A', '审查 B', '复核 D']), ['A', 'B', 'D'])
+  assert.deepEqual(laneTags(['A组', 'C组', 'B组']), ['A', 'C', 'B'])
+  // Two lanes would share a letter, or one has none: fall back to the lane order.
+  assert.deepEqual(laneTags(['审查 A', '复核 A']), ['A', 'B'])
+  assert.deepEqual(laneTags(['审查 A', '写测试']), ['A', 'B'])
+})
+
+test('round level: eleven rows in time order', () => {
+  assert.deepEqual(summary(reviewRun()), [
+    'O start 创建 Run',
+    'O dispatch 派发 A、B、C',
+    'tA round 审查 A：src/api/',
+    'tB round 审查 B：src/ui/',
+    'tC round 审查 C：tests/',
+    'O merge 收到 A 的报告',
+    'O merge 收到 C 的报告',
+    'O merge 收到 B 的报告',
+    'O dispatch 派发 D',
+    'tD round 复核 D：复核改动',
+    'O merge 收到 D 的报告'
+  ])
+  const graph = buildGraph(reviewRun(), {}, VIEW)
+  assert.deepEqual(graph.lanes.map((lane) => lane.tag), ['', 'A', 'B', 'C', 'D'])
+  assert.deepEqual(graph.rows[1].workers, ['tA', 'tB', 'tC'])
+  assert.equal(graph.rows[2].meta, '4分11秒')
+  assert.equal(graph.rows[5].ts, at(286, 401))
+  assert.deepEqual(graph.runningLanes, [])
+  assert.equal(graph.summary.endedAt, at(626, 594))
+})
+
+test('hiding a worker drops its rows and only the coordinator rows that were about it alone', () => {
+  assert.deepEqual(summary(reviewRun(), { ...VIEW, hidden: ['tB', 'tC'] }), [
+    'O start 创建 Run',
+    'O dispatch 派发 A',
+    'tA round 审查 A：src/api/',
+    'O merge 收到 A 的报告',
+    'O dispatch 派发 D',
+    'tD round 复核 D：复核改动',
+    'O merge 收到 D 的报告'
+  ])
+  const graph = buildGraph(reviewRun(), {}, { ...VIEW, hidden: ['tB', 'tC'] })
+  assert.deepEqual(graph.lanes.map((lane) => lane.hidden), [false, false, true, true, false])
+  // Hidden lanes keep their tag and color, so the others do not change.
+  assert.deepEqual(graph.lanes.map((lane) => lane.tag), ['', 'A', 'B', 'C', 'D'])
+  assert.deepEqual(summary(reviewRun(), { ...VIEW, hidden: ['tA', 'tB', 'tC', 'tD'] }), ['O start 创建 Run'])
+})
+
+test('expanding a round inserts its steps by time and drops steps after the report', () => {
+  const steps = {
+    cA: stepsOf('cA', [step(at(39), 'a1'), step(at(100), 'a2'), step(at(290), 'after the report')]),
+    cB: stepsOf('cB', [step(at(60), 'b1'), step(at(300), 'b2')], true)
+  }
+  assert.deepEqual(summary(reviewRun(), { ...VIEW, expanded: ['cA', 'cB'] }, steps), [
+    'O start 创建 Run',
+    'O dispatch 派发 A、B、C',
+    'tA round 审查 A：src/api/',
+    'tB round 审查 B：src/ui/',
+    'tC round 审查 C：tests/',
+    'tB gap 更早的步骤没有取到（只能读到最近 50 条记录）',
+    'tA step a1',
+    'tB step b1',
+    'tA step a2',
+    'O merge 收到 A 的报告',
+    'tB step b2',
+    'O merge 收到 C 的报告',
+    'O merge 收到 B 的报告',
+    'O dispatch 派发 D',
+    'tD round 复核 D：复核改动',
+    'O merge 收到 D 的报告'
+  ])
+})
+
+test('an expanded round without steps yet says so; detail expands every round', () => {
+  const graph = buildGraph(reviewRun(), { cA: { error: 'boom' } }, { ...VIEW, detail: true })
+  assert.deepEqual(graph.wantedSteps.sort(), ['cA', 'cB', 'cC', 'cD'])
+  const gaps = graph.rows.filter((row) => row.kind === 'gap').map((row) => row.label)
+  assert.deepEqual(gaps, ['读取步骤失败：boom', '正在读取步骤…', '正在读取步骤…', '正在读取步骤…'])
+  assert.ok(graph.rows.every((row) => row.kind === 'gap' || row.kind === 'wait' || row.open))
+})
+
+test('a running Run ends with a waiting row and marks the last step as running', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A', [], 'dispatched'), task('tB', '审查 B', [], 'dispatched')],
+    [dispatch('cB', 'tB', at(35), null, { activity: 'blocked' }), dispatch('cA', 'tA', at(35), null)]
+  )
+  const graph = buildGraph(snapshot, { cA: stepsOf('cA', [step(at(40), 'a1'), step(at(50), 'a2', 3)]) }, { ...VIEW, expanded: ['cA'] }, at(95))
+  const rows = graph.rows.map((row) => `${row.kind} ${row.status} ${row.label} ${row.meta ?? ''}`.trim())
+  assert.deepEqual(rows, [
+    'start done 创建 Run',
+    'dispatch done 派发 A、B',
+    'round running 审查 A 运行中 1分00秒',
+    'round blocked 审查 B 阻塞 1分00秒',
+    'step done a1',
+    'step running a2 3 次调用',
+    'wait waiting 等待 A、B 的报告'
+  ])
+  assert.deepEqual(graph.runningLanes, ['tA', 'tB'])
+  assert.equal(graph.summary.endedAt, null)
+  // Hiding one running worker removes it from the waiting row; hiding both removes the row.
+  assert.equal(buildGraph(snapshot, {}, { ...VIEW, hidden: ['tA'] }).rows.at(-1)?.label, '等待 B 的报告')
+  assert.equal(buildGraph(snapshot, {}, { ...VIEW, hidden: ['tA', 'tB'] }).rows.at(-1)?.kind, 'start')
+})
+
+test('a retry stays in its lane; a follow-up task joins the lane of the worker it follows', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A'), task('tF', '再检查一下第 3 条')],
+    [
+      dispatch('c3', 'tF', at(300), at(360), { followUpOf: 'c2' }),
+      dispatch('c2', 'tA', at(100), at(200), { retryOf: 'c1' }),
+      dispatch('c1', 'tA', at(35), at(100, 500), { status: 'failed', workerState: 'failed', failure: 'crashed', reportSubject: null })
+    ]
+  )
+  const graph = buildGraph(snapshot, {}, VIEW)
+  assert.deepEqual(graph.lanes.map((lane) => lane.id), [COORDINATOR, 'tA'])
+  assert.deepEqual(
+    graph.rows.map((row) => `${row.kind} ${row.status} ${row.label}`),
+    [
+      'start done 创建 Run',
+      'dispatch done 派发 A',
+      'round failed 审查 A',
+      'merge failed A 失败',
+      // The retry was dispatched in the second the first attempt failed: it still comes after.
+      'dispatch done 重试 A',
+      'round done 重试：审查 A',
+      'merge done 收到 A 的报告',
+      'dispatch done 跟进 A',
+      'round done 跟进：再检查一下第 3 条',
+      'merge done 收到 A 的报告'
+    ]
+  )
+  const segments = layoutRows(graph.rows, graph.lanes).map((layout) => layout.segments.find((segment) => segment.lane === 'tA')?.type ?? '-')
+  assert.deepEqual(segments, ['-', 'fork', 'through', 'merge', 'fork', 'through', 'merge', 'fork', 'through', 'merge'])
+})
+
+test('a stopped worker is cancelled, not failed', () => {
+  const snapshot = snapshotOf([task('tA', '审查 A', [], 'blocked')], [dispatch('c1', 'tA', at(35), at(90), { status: 'failed', workerState: 'stopped', failure: 'stopped' })])
+  const rows = buildGraph(snapshot, {}, VIEW).rows.map((row) => `${row.kind} ${row.status} ${row.label}`)
+  assert.deepEqual(rows.slice(2), ['round cancelled 审查 A', 'merge cancelled A 已停止'])
+})
+
+test('line pieces: the coordinator runs top to bottom, workers fork and merge', () => {
+  const graph = buildGraph(reviewRun(), {}, VIEW)
+  const layouts = layoutRows(graph.rows, graph.lanes.filter((lane) => !lane.hidden))
+  const column = (lane: string): string => layouts.map((layout) => (layout.segments.find((segment) => segment.lane === lane)?.type ?? '-')[0]).join('')
+  assert.equal(column(COORDINATOR), 'sttttttttte')
+  assert.equal(column('tA'), '-ftttm-----')
+  assert.equal(column('tB'), '-ftttttm---')
+  assert.equal(column('tC'), '-fttttm----')
+  assert.equal(column('tD'), '--------ftm')
+  assert.deepEqual(layouts.map((layout) => layout.nodeColumn), [0, 0, 1, 2, 3, 0, 0, 0, 0, 4, 0])
+  assert.ok(layouts.every((layout) => layout.segments.every((segment) => !segment.active)))
+})
+
+test('line pieces: hidden lanes take no column and a running round is active to the end', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A'), task('tB', '审查 B', [], 'dispatched')],
+    [dispatch('cB', 'tB', at(35), null), dispatch('cA', 'tA', at(35), at(80))]
+  )
+  const graph = buildGraph(snapshot, {}, { ...VIEW, hidden: ['tA'] })
+  const layouts = layoutRows(graph.rows, graph.lanes.filter((lane) => !lane.hidden), graph.runningLanes)
+  assert.deepEqual(graph.rows.map((row) => row.kind), ['start', 'dispatch', 'round', 'wait'])
+  const worker = layouts.map((layout) => layout.segments.find((segment) => segment.lane === 'tB'))
+  assert.deepEqual(worker.map((segment) => (segment ? `${segment.column}${segment.type}${segment.active ? '*' : ''}` : '-')), ['-', '1fork*', '1through*', '1through*'])
+  assert.equal(layouts[2].nodeColumn, 1)
+})
+
+test('polling: fast while a dispatch is live, a grace period after, then slow, then stop', () => {
+  const live = snapshotOf([task('tA', 'A', [], 'dispatched')], [dispatch('cA', 'tA', at(35), null)])
+  assert.equal(pollDelay(runLiveness(live), at(10_000)), 3_000)
+  const done = reviewRun()
+  const end = at(626, 594)
+  assert.equal(runLiveness(done).lastEventAt, end)
+  assert.equal(pollDelay(runLiveness(done), end + 30_000), 3_000)
+  assert.equal(pollDelay(runLiveness(done), end + 5 * 60_000), 30_000)
+  assert.equal(pollDelay(runLiveness(done), end + 16 * 60_000), null)
+  // A task that waits for its dependencies keeps a slow watch, however long it takes.
+  const pending = snapshotOf([...done.tasks, task('tE', 'E', ['tD'], 'pending')], done.dispatches)
+  assert.equal(pollDelay(runLiveness(pending), end + 3 * 3_600_000), 30_000)
+})
