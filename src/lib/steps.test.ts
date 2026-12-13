@@ -1,0 +1,138 @@
+import { assert, test } from 'orca/testing'
+import { isTruncated, messagesOfDispatch, splitSteps, type TranscriptMessage } from './steps'
+
+const ROOT = '/work/app'
+let clock = 1_000
+
+function user(dispatchId?: string, message = 'task'): TranscriptMessage {
+  clock += 1_000
+  return {
+    id: `u${clock}`,
+    timestamp: clock,
+    role: 'user',
+    blocks: [{ type: 'text', text: 'You are a dispatched worker.' }],
+    from: dispatchId ? { orchestration: { message, dispatchId } } : null
+  }
+}
+
+function reasoning(text: string): TranscriptMessage {
+  clock += 1_000
+  return { id: `r${clock}`, timestamp: clock, role: 'reasoning', blocks: [{ type: 'text', text }] }
+}
+
+function call(name: string, input: unknown, state = 'completed'): TranscriptMessage {
+  clock += 1_000
+  return {
+    id: `c${clock}`,
+    timestamp: clock,
+    role: 'assistant',
+    blocks: [
+      { type: 'tool-call', name, input, state },
+      { type: 'tool-result' }
+    ]
+  }
+}
+
+function reply(text: string): TranscriptMessage {
+  clock += 1_000
+  return { id: `a${clock}`, timestamp: clock, role: 'assistant', blocks: [{ type: 'text', text }] }
+}
+
+test('a step is one reasoning message plus what follows it', () => {
+  const messages = [
+    user('ctx_1'),
+    reasoning('Check the diff first. Then read the files.'),
+    call('execute', { command: `git diff --stat -- ${ROOT}/docs/` }),
+    reasoning('Read two files.'),
+    call('read_file', { file_path: `${ROOT}/docs/a.md` }),
+    call('read_file', { file_path: `${ROOT}/docs/b.md`, StartLine: 1, EndLine: 30 }),
+    reasoning('Done.'),
+    reply('All good.')
+  ]
+  const steps = splitSteps(messages, { root: ROOT })
+  assert.deepEqual(
+    steps.map((step) => [step.kind, step.label, step.toolCount]),
+    [
+      ['task', '收到任务说明', 0],
+      ['step', 'git diff --stat -- docs/', 1],
+      ['step', '读 2 个文件', 2],
+      ['step', '写回复', 0]
+    ]
+  )
+  assert.equal(steps[1].mono, true)
+  assert.equal(steps[1].think, 'Check the diff first.')
+  assert.equal(steps[1].ts, messages[1].timestamp)
+  assert.equal(steps[1].end, messages[2].timestamp)
+  assert.deepEqual(steps[2].tools, [
+    { name: 'read_file', arg: 'docs/a.md', failed: false },
+    { name: 'read_file', arg: 'docs/b.md', failed: false }
+  ])
+  assert.equal(steps[3].text, 'All good.')
+})
+
+test('labels: single read, mixed tools, several commands, report, saved output', () => {
+  const steps = splitSteps(
+    [
+      reasoning('one'),
+      call('read_file', { file_path: '/elsewhere/notes/AGENTS.md' }),
+      reasoning('two'),
+      call('read_file', { file_path: `${ROOT}/a.md` }),
+      call('execute', { command: 'ls' }),
+      call('execute', { command: 'pwd' }),
+      reasoning('three'),
+      call('execute', { command: 'rg -n foo docs/' }),
+      call('execute', { command: 'rg -n bar docs/' }),
+      reasoning('four'),
+      call('execute', { command: 'orca orchestration send --type worker_done --subject done' }),
+      reasoning('five'),
+      call('read_file', { file_path: '/Users/x/agy-sessions/abc/brain/def/.system_generated/steps/6/output.txt' })
+    ],
+    { root: ROOT }
+  )
+  assert.deepEqual(
+    steps.map((step) => step.label),
+    ['读 AGENTS.md', 'read_file ×1 · execute ×2', 'rg -n foo docs/… 等 2 条命令', '发送 worker_done 报告', '读上一条命令的完整输出']
+  )
+  assert.equal(steps[0].tools[0].arg, 'AGENTS.md')
+})
+
+test('only the first tool calls are kept, the count is exact, failures are marked', () => {
+  const messages = [reasoning('many')]
+  for (let index = 0; index < 9; index += 1) messages.push(call('execute', { command: `echo ${index}` }, index === 2 ? 'failed' : 'completed'))
+  const [step] = splitSteps(messages)
+  assert.equal(step.toolCount, 9)
+  assert.equal(step.tools.length, 6)
+  assert.equal(step.tools[2].failed, true)
+})
+
+test('long arguments are clipped and whitespace is folded', () => {
+  const [step] = splitSteps([reasoning('x'), call('execute', { command: `echo ${'a'.repeat(200)}\n  && true` })])
+  assert.equal(step.tools[0].arg.length, 93)
+  assert.ok(step.tools[0].arg.endsWith('…'))
+  assert.ok(!step.label.includes('\n'))
+})
+
+test('a transcript that does not start with the user message is truncated', () => {
+  const tail = [call('execute', { command: 'ls' }), reasoning('next'), call('execute', { command: 'pwd' })]
+  assert.equal(isTruncated(tail), true)
+  assert.equal(isTruncated([user('ctx_1'), ...tail]), false)
+  assert.equal(isTruncated([]), false)
+  // The leading messages without a reasoning message still form a step.
+  assert.deepEqual(splitSteps(tail).map((step) => step.label), ['ls', 'pwd'])
+})
+
+test('a session that served two dispatches is cut at the user message of each', () => {
+  const first = [user('ctx_1'), reasoning('a'), call('execute', { command: 'one' })]
+  const second = [user('ctx_2'), reasoning('b'), call('execute', { command: 'two' })]
+  const all = [...first, ...second]
+  assert.deepEqual(messagesOfDispatch(all, 'ctx_1'), first)
+  assert.deepEqual(messagesOfDispatch(all, 'ctx_2'), second)
+  // A window that starts inside the first dispatch.
+  assert.deepEqual(messagesOfDispatch(all.slice(1), 'ctx_1'), first.slice(1))
+  assert.deepEqual(messagesOfDispatch(all, null), all)
+})
+
+test('a later user message without a task marker is a message, not the task', () => {
+  const steps = splitSteps([user('ctx_1'), reasoning('a'), user('ctx_1', 'reply')])
+  assert.deepEqual(steps.map((step) => step.label), ['收到任务说明', '思考', '收到消息'])
+})
