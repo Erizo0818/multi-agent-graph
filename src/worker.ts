@@ -4,7 +4,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { buildGraph, type StepsState } from './lib/rows'
 import { formatClock, toIso } from './lib/time'
 import { DEFAULT_VIEW, normalizeView, VIEW_KEY, type ViewState } from './lib/view'
-import { cliBinary, cliStats, orcaRaw } from './orca-cli'
+import { cliBinary, cliStats, orcaVersion } from './orca-cli'
 import { dispatchStatus } from './lib/model'
 import { isCliId } from './lib/normalize'
 import type { PeekedRun } from './protocol'
@@ -67,7 +67,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('diag', async (input) => {
     // Why: read once, so that looking at the counters does not start a process each time.
-    version ??= await orcaRaw(['--version']).catch((error: Error) => `error: ${error.message}`)
+    version ??= await orcaVersion().catch((error: Error) => `error: ${error.message}`)
     return {
       path: process.env.PATH ?? '',
       execPath: process.execPath,

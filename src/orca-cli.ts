@@ -89,9 +89,9 @@ async function limited<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Runs a raw `orca` command and returns its stdout. Only used by `diag`. */
-export async function orcaRaw(args: string[]): Promise<string> {
-  const result = await limited(() => execResolved(args))
+/** The answer of `orca --version`, for `diag`. Nothing else in this file runs outside the read-only list. */
+export async function orcaVersion(): Promise<string> {
+  const result = await limited(() => execResolved(['--version']))
   return result.stdout.trim() || result.stderr.trim() || result.failure || ''
 }
 
