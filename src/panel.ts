@@ -13,8 +13,11 @@ import {
   normalizeAgentEvent,
   refreshDelay,
   refreshGap,
+  RUN_CHECK_MS,
+  runCheckDue,
   snapshotSignature,
   STEPS_EVERY_MS,
+  trustedDigest,
   withAgentHints,
   type AgentHints
 } from './lib/live'
@@ -118,6 +121,9 @@ let lastRefreshAt: number | null = null
 let followUps = 0
 /** An event named a worker of this Run since the last read. */
 let matchedSinceRefresh = false
+/** When the selected Run was last read from Orca, not from a cache. */
+let lastRunReadAt = 0
+let checkTimer: ReturnType<typeof setTimeout> | undefined
 let stepsTimer: ReturnType<typeof setTimeout> | undefined
 let stepsBusy = false
 let uiTimer: ReturnType<typeof setInterval> | undefined
@@ -211,16 +217,6 @@ async function loadRuns(quiet = false): Promise<boolean> {
   return currentRunId() !== before
 }
 
-/** A settled Run nothing has touched for a while: its cached copy is used as is. */
-function isCold(cached: RunSnapshot): boolean {
-  const listed = runs.find((run) => run.id === cached.run.id)
-  return (
-    cached.dispatches.every(isDispatchSettled) &&
-    pollDelay(runLiveness(cached), Date.now()) === null &&
-    (!listed || listed.updatedAt === cached.run.updatedAt)
-  )
-}
-
 async function loadRun(mode: 'load' | 'poll' | 'refresh'): Promise<void> {
   const runId = currentRunId()
   if (snapshot?.run.id !== runId) {
@@ -231,9 +227,14 @@ async function loadRun(mode: 'load' | 'poll' | 'refresh'): Promise<void> {
     render()
   }
   if (!runId) return
-  if (mode === 'load' && snapshot && isCold(snapshot)) return
-  const fresh = await tracked(orca.plugin.request('run.snapshot', { runId, mode }), mode === 'poll')
+  // Why: a finished Run is read as well, because its coordinator can add work to it and Orca
+  // marks that nowhere else. With the digest an unchanged Run costs one command.
+  const known = mode === 'refresh' ? null : trustedDigest(snapshot)
+  const input = known === null ? { runId, mode } : { runId, mode, known }
+  const fresh = await tracked(orca.plugin.request('run.snapshot', input), mode === 'poll')
   if (currentRunId() !== runId) return
+  lastRunReadAt = Date.now()
+  if (fresh === null) return
   snapshot = fresh
   cacheWrite(`snap:${runId}`, fresh, true)
   render()
@@ -326,8 +327,8 @@ function runRefresh(): void {
 
 /**
  * One read after an event. A Run with running work costs one command. With nothing running the
- * event may mean a new Run, so the Run list is read; the selected Run is read too only while it
- * was active a short time ago, when its coordinator may still add work.
+ * event may mean a new Run, so the Run list is read. The selected Run is read too: each time
+ * while it was active a short time ago, else once a minute, because its coordinator may add work.
  */
 async function eventRefresh(reason: string): Promise<void> {
   const started = Date.now()
@@ -347,13 +348,32 @@ async function eventRefresh(reason: string): Promise<void> {
   } else if (snapshot && pollDelay(runLiveness(snapshot), Date.now()) !== null) {
     what = 'runs+run'
     await loadRun('poll')
+  } else if (snapshot && runCheckDue(Date.now(), lastRunReadAt)) {
+    what = 'runs+run-check'
+    await loadRun('poll')
   } else {
     what = 'runs'
+    if (snapshot) armRunCheck()
   }
   const changed = snapshotSignature(snapshot) !== before
   lastRefreshAt = Date.now()
   log(`read reason=${reason} what=${what} run=${snapshot?.run.id ?? '-'} changed=${changed ? 'yes' : 'no'} ms=${lastRefreshAt - started}`)
   planFollowUp(reason === 'event' && matched && !changed)
+}
+
+/**
+ * The event that just came was too soon after the last check of the selected Run. Makes up for
+ * it with one read when the check is due, so the last event of a burst is not lost.
+ */
+function armRunCheck(): void {
+  if (checkTimer !== undefined) return
+  checkTimer = setTimeout(
+    () => {
+      checkTimer = undefined
+      if (liveMode() === 'events') requestRefresh('run-check')
+    },
+    Math.max(0, lastRunReadAt + RUN_CHECK_MS - Date.now()) + 50
+  )
 }
 
 /**
@@ -484,8 +504,10 @@ async function start(): Promise<void> {
   planFollowUp(false)
 }
 
+/** Polling mode only: looks for a new Run, and once a minute at a Run whose polling has stopped. */
 async function refreshRuns(): Promise<void> {
   if (await loadRuns()) await loadRun('load')
+  else if (snapshot && pollDelay(runLiveness(snapshot), Date.now()) === null && runCheckDue(Date.now(), lastRunReadAt)) await loadRun('poll')
 }
 
 // ---- drawing ---------------------------------------------------------------------------

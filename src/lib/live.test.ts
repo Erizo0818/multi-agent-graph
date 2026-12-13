@@ -6,8 +6,12 @@ import {
   REFRESH_DEBOUNCE_MS,
   REFRESH_GAP_IDLE_MS,
   REFRESH_GAP_LIVE_MS,
+  dispatchDigest,
   refreshDelay,
   refreshGap,
+  RUN_CHECK_MS,
+  runCheckDue,
+  trustedDigest,
   snapshotSignature,
   withAgentHints
 } from './live'
@@ -144,6 +148,28 @@ test('event reads keep the short gap while a worker runs or the Run just changed
   assert.equal(refreshGap({ ...quiet, liveTasks: 1 }, now), REFRESH_GAP_IDLE_MS)
   // The coordinator may add a round right after one ends.
   assert.equal(refreshGap({ ...quiet, lastEventAt: now - 1_000 }, now), REFRESH_GAP_LIVE_MS)
+})
+
+test('a finished Run is kept only while its dispatches are the same; a resumed one is read in full', () => {
+  const done = { status: 'completed', workerState: 'succeeded' }
+  const a = dispatch('a', done)
+  const b = dispatch('b', done)
+  const kept = trustedDigest(snapshotOf([a, b], 5_000))
+  assert.equal(kept, dispatchDigest([b, a]))
+  // The coordinator dispatched once more, or a dispatch changed state: the digest differs.
+  assert.notEqual(kept, dispatchDigest([a, b, dispatch('d', { status: 'dispatched', workerState: 'ready' })]))
+  assert.notEqual(kept, dispatchDigest([a, { ...b, workerState: 'failed' }]))
+  assert.notEqual(kept, dispatchDigest([a]))
+  // A copy with a running dispatch, or with none, is never kept on a digest.
+  assert.equal(trustedDigest(snapshotOf([a, dispatch('c')], 5_000)), null)
+  assert.equal(trustedDigest(snapshotOf([], 5_000)), null)
+  assert.equal(trustedDigest(null), null)
+})
+
+test('a Run with nothing running is checked again once a minute', () => {
+  assert.equal(runCheckDue(1_000_000, 1_000_000 - RUN_CHECK_MS), true)
+  assert.equal(runCheckDue(1_000_000, 1_000_000 - RUN_CHECK_MS + 1), false)
+  assert.equal(runCheckDue(1_000_000, 0), true)
 })
 
 test('the signature changes with what the graph shows, not with when it was read', () => {

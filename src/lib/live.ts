@@ -92,6 +92,34 @@ export function isTransitional(dispatch: Pick<DispatchInfo, 'status' | 'workerSt
 
 /** Milliseconds to wait before an event-triggered read: debounced, and never closer than `gap` to the last one. */
 /**
+ * A Run that looks finished is read again this often while agents are at work. Its coordinator
+ * can add work to it at any time, and nothing else would show that.
+ */
+export const RUN_CHECK_MS = 60_000
+
+export function runCheckDue(now: number, lastReadAt: number): boolean {
+  return now - lastReadAt >= RUN_CHECK_MS
+}
+
+/** The dispatches of a Run and their states as one string: equal strings mean none was added or changed state. */
+export function dispatchDigest(dispatches: Pick<DispatchInfo, 'id' | 'status' | 'workerState'>[]): string {
+  return dispatches
+    .map((dispatch) => `${dispatch.id}:${dispatch.status}:${dispatch.workerState}`)
+    .sort()
+    .join(',')
+}
+
+/**
+ * The digest to send with a read, so that an unchanged Run costs one command and no more.
+ * Null when a copy cannot be kept on that ground: a running dispatch has more than its state to
+ * go stale, and a Run without dispatches changes through its tasks.
+ */
+export function trustedDigest(snapshot: RunSnapshot | null): string | null {
+  if (!snapshot || snapshot.dispatches.length === 0 || !snapshot.dispatches.every(isDispatchSettled)) return null
+  return dispatchDigest(snapshot.dispatches)
+}
+
+/**
  * The gap to keep between event reads: short while a worker runs or the Run changed a moment ago.
  * A Run that only has open tasks left may be abandoned, so it gets the slow pace.
  */

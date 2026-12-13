@@ -1,6 +1,7 @@
 // Reads a Run through the `orca` CLI and keeps what cannot change any more.
 // Cost rule: a steady poll runs ONE command. Everything else runs only when that command shows
 // a change, and settled dispatches are read once.
+import { dispatchDigest } from './lib/live'
 import { isDispatchSettled, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
 import {
   compactMessage,
@@ -110,9 +111,9 @@ function buildSnapshot(state: RunState): RunSnapshot {
   }
 }
 
-async function readAll(runId: string, previous: RunState | undefined): Promise<RunSnapshot> {
+async function readAll(runId: string, previous: RunState | undefined, knownRows?: ListRow[]): Promise<RunSnapshot> {
   const run = await runInfo(runId)
-  const [rows, rawTasks] = await Promise.all([readRows(runId), readTasks(runId)])
+  const [rows, rawTasks] = await Promise.all([knownRows ?? readRows(runId), readTasks(runId)])
   const state: RunState = {
     run,
     rawTasks,
@@ -163,20 +164,30 @@ export function peekSnapshot(runId: string): RunSnapshot | null {
   return states.get(runId)?.snapshot ?? null
 }
 
-function isSettled(snapshot: RunSnapshot): boolean {
-  return snapshot.dispatches.every(isDispatchSettled)
-}
-
+/**
+ * Reads a Run. A Run this worker already holds costs one command, more only when that command
+ * shows a change. A finished Run is read too: its coordinator may have added work since.
+ */
 export function loadSnapshot(runId: string, mode: SnapshotMode): Promise<RunSnapshot> {
   const state = states.get(runId)
-  // Why: a settled Run that is already cached costs no command on load.
-  if (mode === 'load' && state?.snapshot && isSettled(state.snapshot)) return Promise.resolve(state.snapshot)
   const key = `${runId}:${state && mode !== 'refresh' ? 'poll' : 'all'}`
   const pending = loading.get(key)
   if (pending) return pending
   const work = (state && mode !== 'refresh' ? poll(state) : readAll(runId, state)).finally(() => loading.delete(key))
   loading.set(key, work)
   return work
+}
+
+/**
+ * The same for a caller that keeps its own copy of a finished Run and sends its digest. When this
+ * worker does not hold the Run, one command tells whether that copy is current: null says it is.
+ */
+export async function loadSnapshotIfChanged(runId: string, mode: SnapshotMode, known: string): Promise<RunSnapshot | null> {
+  if (mode === 'refresh' || states.has(runId)) return loadSnapshot(runId, mode)
+  const rows = await readRows(runId)
+  if (dispatchDigest(rows.map((row) => normalizeDispatch(row, undefined))) === known) return null
+  // Why: another call may have read the Run meanwhile; the rows just read are the newer ones.
+  return readAll(runId, states.get(runId), rows)
 }
 
 type ReadResult = {

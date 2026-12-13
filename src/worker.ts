@@ -8,7 +8,7 @@ import { cliBinary, cliStats, orcaVersion } from './orca-cli'
 import { dispatchStatus } from './lib/model'
 import { isCliId } from './lib/normalize'
 import type { PeekedRun } from './protocol'
-import { listRuns, loadSnapshot, loadSteps, peekSnapshot } from './run-store'
+import { listRuns, loadSnapshot, loadSnapshotIfChanged, loadSteps, peekSnapshot } from './run-store'
 
 const SNAPSHOT_LOG_SIZE = 600
 const LOG_SIZE = 800
@@ -100,7 +100,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('run.snapshot', async (input) => {
     seen('run.snapshot')
     const mode = input?.mode === 'poll' || input?.mode === 'refresh' ? input.mode : 'load'
-    return loadSnapshot(requireId(input?.runId, 'runId'), mode)
+    const runId = requireId(input?.runId, 'runId')
+    return typeof input?.known === 'string' ? loadSnapshotIfChanged(runId, mode, input.known) : loadSnapshot(runId, mode)
   })
 
   orca.panels.handle('dispatch.steps', async (input) => {

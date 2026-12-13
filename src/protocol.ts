@@ -43,10 +43,12 @@ declare module 'orca' {
     log: { input: { lines: string[] }; output: { ok: true } }
     'runs.list': { output: { runs: RunInfo[]; fetchedAt: number } }
     /**
-     * `load`: a cached settled Run costs no command. `poll`: one command, more only when it
-     * shows a change. `refresh`: read everything that can still change.
+     * `load` and `poll`: one command for a Run the worker holds, more only when it shows a change;
+     * `poll` is the background read. `refresh`: read everything that can still change.
+     * `known` is the digest of the caller's copy of a finished Run: the answer is null when one
+     * command shows that the copy is current.
      */
-    'run.snapshot': { input: { runId: string; mode: 'load' | 'poll' | 'refresh' }; output: RunSnapshot }
+    'run.snapshot': { input: { runId: string; mode: 'load' | 'poll' | 'refresh'; known?: string }; output: RunSnapshot | null }
     /** The steps of one dispatch; `root` is the worker's workspace folder. */
     'dispatch.steps': { input: { dispatchId: string; root?: string | null; refresh?: boolean }; output: StepsResult }
     'view.get': { output: ViewState }
