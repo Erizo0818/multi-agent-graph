@@ -6,6 +6,7 @@ import { formatClock, toIso } from './lib/time'
 import { DEFAULT_VIEW, normalizeView, VIEW_KEY, type ViewState } from './lib/view'
 import { cliBinary, cliStats, orcaRaw } from './orca-cli'
 import { dispatchStatus } from './lib/model'
+import { isCliId } from './lib/normalize'
 import type { PeekedRun } from './protocol'
 import { listRuns, loadSnapshot, loadSteps, peekSnapshot } from './run-store'
 
@@ -18,7 +19,7 @@ function invalid(message: string): Error {
 }
 
 function requireId(value: unknown, name: string): string {
-  if (typeof value !== 'string' || !/^[\w.:-]{1,128}$/.test(value)) throw invalid(`${name} 无效`)
+  if (!isCliId(value)) throw invalid(`${name} 无效`)
   return value
 }
 

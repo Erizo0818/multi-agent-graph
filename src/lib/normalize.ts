@@ -5,6 +5,11 @@ import { parseTime } from './time'
 
 type Raw = Record<string, unknown>
 
+/** An id that can go to the CLI as one argument. It cannot start with `-`, so it is never read as an option. */
+export function isCliId(value: unknown): value is string {
+  return typeof value === 'string' && /^\w[\w.:-]{0,127}$/.test(value)
+}
+
 function record(value: unknown): Raw {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : {}
 }

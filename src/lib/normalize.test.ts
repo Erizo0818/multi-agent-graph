@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { dispatchStatus, isDispatchSettled } from './model'
-import { compactMessage, listSignature, mergeMessages, normalizeDispatch, normalizeRun, normalizeTask, reportSubject } from './normalize'
+import { compactMessage, isCliId, listSignature, mergeMessages, normalizeDispatch, normalizeRun, normalizeTask, reportSubject } from './normalize'
 import { normalizeView, toggled } from './view'
 
 test('tasks: deps and result are JSON text, times are UTC', () => {
@@ -146,4 +146,16 @@ test('the stored view is cleaned up', () => {
   assert.equal(normalizeView({ live: 'other' }).live, 'events')
   assert.deepEqual(toggled(['a', 'b'], 'a'), ['b'])
   assert.deepEqual(toggled(['b'], 'a'), ['b', 'a'])
+})
+
+test('ids for the CLI: plain ids pass, anything that reads as an option does not', () => {
+  assert.equal(isCliId('run_0123456789ab'), true)
+  assert.equal(isCliId('ctx_ba9876543210'), true)
+  assert.equal(isCliId('task.1:a-b'), true)
+  assert.equal(isCliId('--help'), false)
+  assert.equal(isCliId('-x'), false)
+  assert.equal(isCliId(''), false)
+  assert.equal(isCliId('a b'), false)
+  assert.equal(isCliId('a'.repeat(129)), false)
+  assert.equal(isCliId(42), false)
 })
