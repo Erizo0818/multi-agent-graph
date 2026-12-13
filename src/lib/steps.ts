@@ -100,11 +100,15 @@ function firstSentence(text: string): string {
   return clip(trimmed.split(/(?<=[.!?。！？])\s/)[0].replace(/\s+/g, ' '), 150)
 }
 
+/** A command that first puts a here-document into a variable, the way workers write a report. */
+const REPORT_BODY = /(?:^|[;&|\n])\s*[A-Za-z_]\w*="?\$\(cat\s*<</
+
 function isReport(tools: RawTool[]): boolean {
   const commands = tools.filter((tool) => tool.kind === 'exec')
   if (commands.some((tool) => /orchestration\s+send\b/.test(tool.full) && /worker_done/.test(tool.full))) return true
+  // Why: Orca cuts a long command short, and the `send` comes after the report body.
   const last = tools[tools.length - 1]
-  return Boolean(last && last.kind === 'exec' && last.full.includes('report=$(cat'))
+  return Boolean(last && last.kind === 'exec' && REPORT_BODY.test(last.full))
 }
 
 function labelOf(step: RawStep): { label: string; mono: boolean } {

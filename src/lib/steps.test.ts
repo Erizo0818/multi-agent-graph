@@ -85,13 +85,26 @@ test('labels: single read, mixed tools, several commands, report, saved output',
       reasoning('four'),
       call('execute', { command: 'orca orchestration send --type worker_done --subject done' }),
       reasoning('five'),
-      call('read_file', { file_path: '/Users/x/agy-sessions/abc/brain/def/.system_generated/steps/6/output.txt' })
+      call('read_file', { file_path: '/Users/x/agy-sessions/abc/brain/def/.system_generated/steps/6/output.txt' }),
+      reasoning('six'),
+      // Orca cut this command before its `orca orchestration send`.
+      call('execute', { command: 'cd docs && body="$(cat <<\'EOF\'\nall files checked\n… (truncated)' }),
+      reasoning('seven'),
+      call('execute', { command: 'body_count=3; echo "$(cat notes.txt)"' })
     ],
     { root: ROOT }
   )
   assert.deepEqual(
     steps.map((step) => step.label),
-    ['读 AGENTS.md', 'read_file ×1 · execute ×2', 'rg -n foo docs/… 等 2 条命令', '发送 worker_done 报告', '读上一条命令的完整输出']
+    [
+      '读 AGENTS.md',
+      'read_file ×1 · execute ×2',
+      'rg -n foo docs/… 等 2 条命令',
+      '发送 worker_done 报告',
+      '读上一条命令的完整输出',
+      '发送 worker_done 报告',
+      'body_count=3; echo "$(cat notes.txt)"'
+    ]
   )
   assert.equal(steps[0].tools[0].arg, 'AGENTS.md')
 })
