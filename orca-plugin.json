@@ -23,6 +23,9 @@
   "capabilities": [
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
     }
   ]
 }
