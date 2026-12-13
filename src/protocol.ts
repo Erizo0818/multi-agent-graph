@@ -13,8 +13,13 @@ export type Diag = {
   cli: CliStats
   /** When each handler was last called, in epoch milliseconds. */
   lastRequestAt: Record<string, number>
-  /** When the panel asked for a snapshot, newest last: shows whether polling stopped. */
+  /** When the panel asked for a snapshot, newest last: shows whether reading stopped. */
   snapshotRequests: number[]
+  /** The worker's process, to find it in `ps`, and the CPU time it has used, in microseconds. */
+  pid: number
+  cpu: { user: number; system: number }
+  /** The newest lines the panel and worker logged: each agent event and each read. */
+  log: { at: number; text: string }[]
   /** The cached snapshot of the Run named in `peek`, cut down to states. Reading it runs no command. */
   peek: PeekedRun | null
   now: number
@@ -34,6 +39,8 @@ declare module 'orca' {
   interface PluginRequests {
     /** Where the worker runs and how many `orca` commands it has started. */
     diag: { input: { peek?: string }; output: Diag }
+    /** Lines for `orca plugin logs`: the panel has no log of its own. */
+    log: { input: { lines: string[] }; output: { ok: true } }
     'runs.list': { output: { runs: RunInfo[]; fetchedAt: number } }
     /**
      * `load`: a cached settled Run costs no command. `poll`: one command, more only when it

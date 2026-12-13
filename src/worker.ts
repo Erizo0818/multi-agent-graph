@@ -10,6 +10,8 @@ import type { PeekedRun } from './protocol'
 import { listRuns, loadSnapshot, loadSteps, peekSnapshot } from './run-store'
 
 const SNAPSHOT_LOG_SIZE = 600
+const LOG_SIZE = 800
+const LOG_LINE_LIMIT = 600
 
 function invalid(message: string): Error {
   return Object.assign(new Error(message), { code: 'invalid_params' })
@@ -29,6 +31,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     snapshotRequests.push(Date.now())
     if (snapshotRequests.length > SNAPSHOT_LOG_SIZE) snapshotRequests.shift()
   }
+
+  const logged: { at: number; text: string }[] = []
+  const log = (text: string): void => {
+    const line = text.length > LOG_LINE_LIMIT ? `${text.slice(0, LOG_LINE_LIMIT)}…` : text
+    logged.push({ at: Date.now(), text: line })
+    if (logged.length > LOG_SIZE) logged.shift()
+    orca.log(line)
+  }
+  let version: string | null = null
 
   function peek(runId: unknown): PeekedRun | null {
     const snapshot = typeof runId === 'string' ? peekSnapshot(runId) : null
@@ -53,19 +64,32 @@ export default function activate(orca: OrcaWorkerApi): void {
     return normalizeView(await orca.storage.get(VIEW_KEY).catch(() => null))
   }
 
-  orca.panels.handle('diag', async (input) => ({
-    path: process.env.PATH ?? '',
-    execPath: process.execPath,
-    node: process.version,
-    userDataPath: process.env.ORCA_USER_DATA_PATH ?? null,
-    version: await orcaRaw(['--version']).catch((error: Error) => `error: ${error.message}`),
-    binary: cliBinary(),
-    cli: cliStats(),
-    lastRequestAt: { ...lastRequestAt },
-    snapshotRequests: [...snapshotRequests],
-    peek: peek(input?.peek),
-    now: Date.now()
-  }))
+  orca.panels.handle('diag', async (input) => {
+    // Why: read once, so that looking at the counters does not start a process each time.
+    version ??= await orcaRaw(['--version']).catch((error: Error) => `error: ${error.message}`)
+    return {
+      path: process.env.PATH ?? '',
+      execPath: process.execPath,
+      node: process.version,
+      userDataPath: process.env.ORCA_USER_DATA_PATH ?? null,
+      version,
+      binary: cliBinary(),
+      cli: cliStats(),
+      lastRequestAt: { ...lastRequestAt },
+      snapshotRequests: [...snapshotRequests],
+      pid: process.pid,
+      cpu: process.cpuUsage(),
+      log: [...logged],
+      peek: peek(input?.peek),
+      now: Date.now()
+    }
+  })
+
+  orca.panels.handle('log', async (input) => {
+    const lines = Array.isArray(input?.lines) ? input.lines.filter((line): line is string => typeof line === 'string') : []
+    for (const line of lines.slice(0, 50)) log(line)
+    return { ok: true as const }
+  })
 
   orca.panels.handle('runs.list', async () => {
     seen('runs.list')
