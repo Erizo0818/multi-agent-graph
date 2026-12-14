@@ -151,7 +151,7 @@ Orca does not record a project for a Run. MAG uses the workspaces of its workers
 
 ### Workspaces in the Workers menu
 
-Each worker in the Workers menu shows, in grey after its task, the name of the workspace it runs in, for example `copy-review`. MAG does not filter by workspace.
+Each worker in the Workers menu shows, in grey after its task, the name of the workspace it runs in, for example `feature-login`. MAG does not filter by workspace.
 
 - The name is the one in Orca's workspace list. When the workspace is not in the list, the name is the last folder of the path in the workspace id (`<project id>::<path>`). A folder in a project group has no path in its id, so without the list it gets no name. A worker with no name shows only its task.
 - When a retry or follow-up of a worker ran in another workspace, the menu shows the workspace of the newest dispatch.

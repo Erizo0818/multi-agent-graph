@@ -160,8 +160,8 @@ test('a worker workspace is named from workspace.list, else from the last folder
   // A listed workspace under another id: by host and path.
   assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/alpha-fix/'), listed), { name: 'fix', path: '/work/trees/alpha-fix/', host: null })
   // Not listed: the last folder of the path, in its own case.
-  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/copy-review/'), listed), { name: 'copy-review', path: '/work/trees/copy-review/', host: null })
-  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/copy-review'), []), { name: 'copy-review', path: '/work/trees/copy-review', host: null })
+  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/feature-login/'), listed), { name: 'feature-login', path: '/work/trees/feature-login/', host: null })
+  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/feature-login'), []), { name: 'feature-login', path: '/work/trees/feature-login', host: null })
   assert.deepEqual(workspaceLabel(ref('proj-w::C:\\Work\\Other\\'), []), { name: 'Other', path: 'C:\\Work\\Other\\', host: null })
   // A project-group folder has no path in its id: only the list names it.
   assert.deepEqual(workspaceLabel(ref('folder:group-1'), listed), { name: 'scratch', path: '/work/scratch', host: null })
