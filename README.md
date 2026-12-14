@@ -2,6 +2,67 @@
 
 MAG 是一个 Orca 插件。它在右侧栏用一张竖向的图显示一次编排（Run）：协调者在最左一列，每个 worker 一列，行按时间排序。时间默认向下：最早的在最上面，最新的在最下面，和聊天记录的顺序一致。也可以改成向上，像 Git Graph 那样最新的在最上面。
 
+## 安装
+
+### 需要什么
+
+- macOS。插件只在 macOS 上验证过。Linux 和 Windows 现在不支持：插件按命令名 `orca` 和 macOS 的安装路径找 Orca 的命令行，在 Linux 上 `orca` 可能是系统的读屏软件。
+- Orca 1.4.308 或更新。这是验证过的版本。
+- Orca 的命令行能找到。插件依次试 `orca`、`/opt/homebrew/bin/orca`、`/usr/local/bin/orca` 和 `/Applications/Orca.app/Contents/Resources/bin/orca`。Orca 装在「应用程序」文件夹里就可以。
+- Orca 的插件功能开着。关着时先执行 `orca plugin system on`。
+
+### 安装步骤
+
+1. 在终端里执行：
+
+   ```sh
+   orca plugin install Erizo0818/multi-agent-graph
+   ```
+
+   这一次 Orca 不安装。它列出插件要的访问，并给出一个指纹（`ap1-` 开头）：
+
+   - 在单独的 Node.js 进程里运行插件自己的代码，有你的用户账户在这台机器上的权限。
+   - 在插件自己的存储文件夹里存数据。
+   - 在 agent 状态变化时收到通知。
+
+   插件用这些权限只做三件事：执行只读的 `orca orchestration` 命令、记住面板的设置、跟着 agent 的状态刷新。它不联网，也不改编排的状态。
+
+2. 确认可以信任后，带上指纹再执行一次：
+
+   ```sh
+   orca plugin install Erizo0818/multi-agent-graph --approve <指纹>
+   ```
+
+   指纹只对这个版本的这些文件有效。
+
+不写版本时，Orca 安装最新的版本标签（`vX.Y.Z`）。指定版本：
+
+```sh
+orca plugin install Erizo0818/multi-agent-graph@v0.1.0
+```
+
+装好后插件的 key 是 `erizo0818.mag`。更新和卸载：
+
+```sh
+orca plugin update erizo0818.mag
+```
+
+```sh
+orca plugin uninstall erizo0818.mag
+```
+
+新版本的文件不同，所以更新时 Orca 会再要一次批准，做法和安装一样。
+
+## 使用
+
+1. 打开 Orca 右侧栏的 MAG 面板，图标是一个机器人。也可以执行 `orca plugin open erizo0818.mag`。
+2. 面板显示最新的一次编排。还没有编排时，面板写「还没有编排 Run」。编排由 Orca 的协调者 agent 创建，比如让一个 agent 用 Orca 的 orchestration 技能把工作分给几个 worker。
+3. Run 在运行时，图会跟着更新，不用手动刷新。
+4. 点 worker 的节点看它的步骤，点一个步骤看工具调用。图上各部分的含义见下一节。
+5. 箭头按钮切换时间方向，Workers 下拉框选显示哪些 worker。面板的语言跟随 Orca 的界面语言。
+
+下面「方向」和「语言」两节里的命令用的是 `orca plugin dev request local.mag`，它针对的是开发时加载的插件（见「开发」）。装好的插件用按钮切换方向，语言跟随 Orca。
+
 ## 图上有什么
 
 - 线的颜色表示 worker。节点的颜色表示状态：运行中蓝色，完成绿色，失败红色，受阻琥珀色，等待青色，已停止灰色虚线。
