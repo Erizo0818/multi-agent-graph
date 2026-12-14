@@ -4,6 +4,7 @@
 // A running Run is followed through `agent.status.changed` events: each burst of events triggers
 // one read. Only the steps of an expanded, running worker are read on a timer. When events cannot
 // be had, or `view.live` says so, the panel polls instead.
+import { agentIcon } from './lib/agent-icons'
 import { atNewestEnd, drawnAs, drawOrder, newestScrollTop } from './lib/direction'
 import { errorText, resolveLang, TEXT, type Lang } from './lib/i18n'
 import { layoutRows, type RowLayout } from './lib/layout'
@@ -579,6 +580,25 @@ function svg(tag: string, attrs: Record<string, string | number>): SVGElement {
   return node
 }
 
+/** The icon of an agent at 12px, or null for an agent without one. The agent's name is its tooltip. */
+function drawAgentIcon(agent: string | null | undefined): Element | null {
+  const icon = agentIcon(agent)
+  if (!agent || !icon) return null
+  if (icon.kind === 'image') {
+    const image = el('img', 'ic')
+    image.src = icon.src
+    image.alt = ''
+    image.title = agent
+    return image
+  }
+  const glyph = svg('svg', { class: 'ic', viewBox: icon.viewBox, 'aria-hidden': 'true' })
+  glyph.appendChild(svg('path', { d: icon.d, fill: icon.fill, 'fill-rule': icon.rule }))
+  const title = svg('title', {})
+  title.textContent = agent
+  glyph.appendChild(title)
+  return glyph
+}
+
 function laneGap(count: number): number {
   return count <= 6 ? 14 : count <= 10 ? 11 : 8
 }
@@ -652,6 +672,8 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
     tag.style.color = lane.color
     main.appendChild(tag)
   }
+  const icon = row.kind === 'round' ? drawAgentIcon(row.agent) : null
+  if (icon) main.appendChild(icon)
   if (row.kind === 'round') main.appendChild(el('span', row.expanded ? 'fold open' : 'fold'))
   main.appendChild(el('span', `tx${row.mono ? ' mono' : ''}`, row.label))
   // Why: the short text is for a narrow row; the stylesheet shows one of the two.
@@ -865,8 +887,8 @@ function menuItem(options: {
   title: string
   /** A short word before the title, for example a worker's tag. */
   lead?: string
-  /** Muted words between `lead` and the title, for example a worker's agents. */
-  aside?: string
+  /** Muted words between `lead` and the title, each after its icon: a worker's agents. */
+  agents?: string[]
   sub?: string
   color?: string
   status?: string
@@ -883,7 +905,14 @@ function menuItem(options: {
   const name = el('span', 'nm')
   const title = name.appendChild(el('b'))
   if (options.lead) title.append(`${options.lead} `)
-  if (options.aside) title.append(el('span', 'ag', options.aside))
+  if (options.agents?.length) {
+    const agents = title.appendChild(el('span', 'ag'))
+    options.agents.forEach((agent, index) => {
+      const icon = drawAgentIcon(agent)
+      if (icon) agents.append(icon)
+      agents.append(index < options.agents!.length - 1 ? `${agent}, ` : agent)
+    })
+  }
   title.append(options.title)
   if (options.sub) name.appendChild(el('small', '', options.sub))
   item.appendChild(name)
@@ -948,7 +977,7 @@ function renderMenu(): void {
       const item = menuItem({
         checked: !lane.hidden,
         lead: lane.tag,
-        aside: lane.agents.join(', '),
+        agents: lane.agents,
         title: lane.name,
         color: lane.color,
         status: STATUS_VAR[lane.status],

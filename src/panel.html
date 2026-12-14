@@ -204,6 +204,9 @@
         color: var(--mut);
         font-weight: 400;
       }
+      .item .nm .ag .ic {
+        margin: 0 3px -1px 0;
+      }
       .item .nm small {
         display: block;
         color: var(--mut);
@@ -289,6 +292,13 @@
         font-weight: 700;
         text-align: center;
       }
+      /* An agent's logo, as Orca draws it: never tinted, so the node keeps the status colour. */
+      .ic {
+        flex: none;
+        width: 12px;
+        height: 12px;
+        color: var(--fg);
+      }
       .fold {
         flex: none;
         width: 0;
@@ -346,6 +356,12 @@
        * Each step below holds that for the widest texts. What a row leaves out is in the
        * tooltip of its title.
        */
+      @container (width < 293px) {
+        /* The agent's logo goes first; the tooltip and the menu still name the agent. */
+        .ic {
+          display: none;
+        }
+      }
       @container (width < 275px) {
         /* A row with a duration or a call count drops its clock. A round has its dispatch's time. */
         .meta + .tm {

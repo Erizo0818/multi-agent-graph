@@ -358,6 +358,9 @@ test('a dispatch row names the agent, model and effort of each worker it starts'
   const round = (graph: typeof zh, id: string) => graph.rows.find((row) => row.key === `r:${id}`)!.detail?.note
   assert.equal(round(zh, 'cA'), 'agent：codex · 模型：gpt-5 · effort：high · 状态：完成')
   assert.equal(round(en, 'cC'), 'agent: claude · Status: Done')
+  // A round carries its own agent for the icon, so a lane that changed agents shows each one.
+  const agentOf = (id: string) => zh.rows.find((row) => row.key === `r:${id}`)!.agent
+  assert.deepEqual(['cA', 'cA2', 'cD'].map(agentOf), ['codex', 'claude', undefined])
   assert.equal(launchText({ agent: null, model: 'gpt-5', effort: null }), 'gpt-5')
 })
 

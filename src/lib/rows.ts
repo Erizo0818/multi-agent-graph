@@ -62,6 +62,8 @@ export type GraphRow = {
   /** Lanes that leave the coordinator (dispatch) or return to it (merge) on this row. */
   workers?: string[]
   dispatchId?: string
+  /** The agent of a round, for its icon. */
+  agent?: string
   /** A round row that is expanded to its steps. */
   expanded?: boolean
   /** The detail block under the row is shown. */
@@ -285,6 +287,7 @@ export function buildGraph(
       label: text.roundTitle[verb](task?.name ?? dispatch.taskId),
       ...roundMeta(dispatch, status, now, lang),
       dispatchId: dispatch.id,
+      agent: dispatch.agent ?? undefined,
       expanded: showSteps,
       open: isOpen(roundKey),
       detail: { note: notes.join(' · ') }
