@@ -91,7 +91,7 @@ A worker can start subagents: Claude with the `Agent` tool (`Task` in older vers
 - The messages of a subagent itself are not steps of the worker. Its row stands for them. The other tool calls of a step show as before.
 - The subagents come from the `worker-read` that reads the steps anyway. They add no command and no access.
 
-Orca keeps a `subagent` block for each subagent in the worker's transcript, and changes it in place: its state, when it started and settled, its type and its result. A Claude block names the `Agent` call in `run`. A Codex block is the child that `spawn_agent` lists in its `agents`. Without a block, MAG uses the call: a foreground Claude call ends with its report, and `durationMs` gives its time; a Codex child that a `wait_agent` waited for alone ends with that wait.
+Orca keeps a `subagent` block for each subagent in the worker's transcript, and changes it in place: its state, when it started and settled, its type and its result. A Claude block names the `Agent` call in `run`. A Codex block is the child that `spawn_agent` lists in its `agents`. A Codex child that answered and stays open is `idle`; MAG counts it as done once it has an end or a message. Without a block, MAG uses the call: a foreground Claude call ends with its report, and `durationMs` gives its time; a Codex child that a `wait_agent` waited for alone ends with that wait.
 
 ## Direction
 
@@ -316,6 +316,8 @@ orca plugin dev request local.mag view.set --data '{"debug":false}'
 - Orca changes the block of a subagent where the subagent started. When that place is older than the last 50 records, MAG does not see the change. A subagent that finished then shows "Result not in the recent records" once the worker has ended.
 - The report of a background subagent is what Orca keeps of it, at most 512 characters. The report of a foreground subagent is at most 1,200 characters.
 - Subagents that a subagent starts are not drawn.
+- The messages of a subagent count toward the 50 records. A worker with busy subagents loses its early steps sooner, and shows "Result not in the recent records" more often.
+- The panel keeps the steps of a finished worker. Steps that it kept before this version show no subagents. It does not read them again, because a new read gets only the last 50 records and could lose steps.
 - Workers without a structured transcript (terminal workers) show only down to rounds.
 - Orca deletes Runs that ended more than 24 hours ago. A deleted Run is no longer in the list.
 - Orca does not record whether a Run has ended. For 2 minutes after all tasks are done, the footer says "No worker running"; only after that, it says "Ended".
