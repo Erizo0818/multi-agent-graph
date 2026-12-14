@@ -140,15 +140,19 @@ test('transcript messages: tool output is dropped, long text is clipped, reads a
 })
 
 test('the stored view is cleaned up', () => {
-  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, menu: null, live: 'events', debug: false, lang: 'auto', rev: 0 })
-  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', live: 'poll', debug: true, lang: 'en', rev: 7, extra: true })
-  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, menu: 'workers', live: 'poll', debug: true, lang: 'en', rev: 7 })
+  assert.deepEqual(normalizeView(null), { runId: null, hidden: [], expanded: [], open: [], detail: false, menu: null, live: 'events', debug: false, lang: 'auto', dir: 'down', rev: 0 })
+  const view = normalizeView({ runId: 'run_1', hidden: ['a', 'a', 3], detail: 'yes', scrollTop: 120.6, menu: 'workers', live: 'poll', debug: true, lang: 'en', dir: 'up', rev: 7, extra: true })
+  assert.deepEqual(view, { runId: 'run_1', hidden: ['a'], expanded: [], open: [], detail: false, menu: 'workers', live: 'poll', debug: true, lang: 'en', dir: 'up', rev: 7 })
   // Why: a scroll position saved by the top-down layout means another place now, so it is dropped.
   assert.ok(!('scrollTop' in view))
   assert.equal(normalizeView({ live: 'other' }).live, 'events')
   assert.equal(normalizeView({ debug: 'yes' }).debug, false)
   assert.equal(normalizeView({ lang: 'zh' }).lang, 'zh')
   assert.equal(normalizeView({ lang: 'fr' }).lang, 'auto')
+  // A view stored before the direction could be chosen, or with a value that is not one, runs down.
+  assert.equal(normalizeView({ lang: 'zh' }).dir, 'down')
+  assert.equal(normalizeView({ dir: 'sideways' }).dir, 'down')
+  assert.equal(normalizeView({ dir: 'down' }).dir, 'down')
   assert.deepEqual(toggled(['a', 'b'], 'a'), ['b'])
   assert.deepEqual(toggled(['b'], 'a'), ['b', 'a'])
 })

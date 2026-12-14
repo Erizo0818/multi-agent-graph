@@ -24,11 +24,16 @@ export type ViewState = {
   debug: boolean
   /** The panel's language. `auto` follows Orca's UI language: Chinese for `zh…`, else English. */
   lang: LangChoice
+  /** Which way time runs in the graph. */
+  dir: Direction
   /** When this view was written; the newer of two copies wins. */
   rev: number
 }
 
 export type LiveMode = 'events' | 'poll'
+
+/** `down`: the newest row is at the bottom, as in a chat. `up`: it is at the top, as in Git Graph. */
+export type Direction = 'down' | 'up'
 
 export const VIEW_KEY = 'view'
 
@@ -42,6 +47,7 @@ export const DEFAULT_VIEW: ViewState = {
   live: 'events',
   debug: false,
   lang: 'auto',
+  dir: 'down',
   rev: 0
 }
 
@@ -62,6 +68,7 @@ export function normalizeView(value: unknown): ViewState {
     live: raw.live === 'poll' ? 'poll' : 'events',
     debug: raw.debug === true,
     lang: raw.lang === 'zh' || raw.lang === 'en' ? raw.lang : 'auto',
+    dir: raw.dir === 'up' ? 'up' : 'down',
     rev: typeof raw.rev === 'number' && raw.rev > 0 ? raw.rev : 0
   }
 }
