@@ -255,6 +255,25 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      /* The title keeps its width up to the line less a stub; the muted text after it is cut first, down to the stub ("c…"). */
+      .item .nm b.ln {
+        display: flex;
+      }
+      .item .nm b.ln .tx {
+        flex: none;
+        max-width: calc(100% - 6px - 1.8em);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .item .nm b.ln .as {
+        flex: 0 1 auto;
+        min-width: calc(6px + 1.8em);
+        padding-left: 6px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--mut);
+        font-weight: 400;
+      }
       .item .nm small {
         display: block;
         color: var(--mut);

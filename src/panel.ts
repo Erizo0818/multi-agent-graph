@@ -25,7 +25,7 @@ import {
   type AgentHints
 } from './lib/live'
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
-import { ALL_PROJECTS, CURRENT_PROJECT, hostKey, pickRun, runsInProject, shownProject, type RunPlace } from './lib/projects'
+import { ALL_PROJECTS, CURRENT_PROJECT, hostKey, pickRun, runsInProject, shownProject, workspaceLabel, type RunPlace, type WorkspaceLabel } from './lib/projects'
 import type { ProjectsAnswer } from './protocol'
 import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
@@ -44,6 +44,8 @@ const RUNS_STALE_MS = 60_000
 const LOG_FLUSH_MS = 300
 /** A menu is at least this wide, so that a narrow button still opens a readable one. */
 const MENU_MIN_WIDTH = 260
+/** The Workers menu also names each workspace, so it takes more room when the panel has it. */
+const WORKERS_MENU_MIN_WIDTH = 340
 /** A Run whose projects could not be read is asked for again after this long. */
 const PLACE_RETRY_MS = 5 * 60_000
 /** `workspace.changed` also comes when terminals open or close; a burst becomes one read. */
@@ -1085,6 +1087,8 @@ function menuItem(options: {
   title: string
   /** A short word before the title, for example a worker's tag. */
   lead?: string
+  /** Muted text after the title on the same line; it is cut before the title is. */
+  aside?: string
   sub?: string
   color?: string
   status?: string
@@ -1100,8 +1104,13 @@ function menuItem(options: {
   }
   const name = el('span', 'nm')
   const title = name.appendChild(el('b'))
-  if (options.lead) title.append(`${options.lead} `)
-  title.append(options.title)
+  const words = options.lead ? `${options.lead} ${options.title}` : options.title
+  if (options.aside) {
+    title.className = 'ln'
+    title.append(el('span', 'tx', words), el('span', 'as', options.aside))
+  } else {
+    title.append(words)
+  }
   if (options.sub) name.appendChild(el('small', '', options.sub))
   item.appendChild(name)
   if (options.status) {
@@ -1166,15 +1175,20 @@ function projectItems(): HTMLElement[] {
   return items
 }
 
-/** Puts the menu under its button: at least `MENU_MIN_WIDTH` wide, and never past the toolbar. */
+/** Puts the menu under its button: at least `MENU_MIN_WIDTH` wide (Workers: wider), and never past the toolbar. */
 function placeMenu(): void {
   const pick = menuPick()
   if (!pick) return
   const room = bar.clientWidth - 16
-  const width = Math.min(room, Math.max(pick.offsetWidth, MENU_MIN_WIDTH))
+  const width = Math.min(room, Math.max(pick.offsetWidth, view.menu === 'workers' ? WORKERS_MENU_MIN_WIDTH : MENU_MIN_WIDTH))
   menu.style.top = `${pick.offsetTop + pick.offsetHeight + 4}px`
   menu.style.left = `${Math.max(8, Math.min(pick.offsetLeft, 8 + room - width))}px`
   menu.style.width = `${width}px`
+}
+
+/** The workspace of a worker, named from what is already read: its `worker-list` row and `workspace.list`. */
+function laneWorkspace(lane: Lane): WorkspaceLabel | null {
+  return workspaceLabel(lane.workspace ?? null, projects?.ok ? (projects.workspaces ?? []) : [])
 }
 
 function renderMenu(): void {
@@ -1187,7 +1201,7 @@ function renderMenu(): void {
       ? ['run', lang, currentRunId(), runsLoaded, shownRuns()]
       : view.menu === 'project'
         ? ['project', lang, view.project, projects, runs.map((run) => [run.id, places[run.id]])]
-        : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
+        : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden, laneWorkspace(lane)])]
   )
   if (key === menuKey) return
   menuKey = key
@@ -1222,15 +1236,18 @@ function renderMenu(): void {
     all.onclick = () => setView({ hidden: others })
     items.push(all, el('div', 'sep'))
     for (const lane of workers) {
+      const where = laneWorkspace(lane)
       const item = menuItem({
         checked: !lane.hidden,
         lead: lane.tag,
         title: lane.name,
+        aside: where?.name,
         color: lane.color,
         status: STATUS_VAR[lane.status],
         off: lane.hidden
       })
-      item.title = `${lane.name}${text.paren(text.status[lane.status])}`
+      const tip = where ? `\n${text.workspaceTip(where.path ?? where.name, where.host)}` : ''
+      item.title = `${lane.name}${text.paren(text.status[lane.status])}${tip}`
       item.onclick = () => setView({ hidden: toggled(view.hidden, lane.id) })
       items.push(item)
     }
