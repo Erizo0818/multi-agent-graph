@@ -55,6 +55,8 @@ export type GraphRow = {
   mono?: boolean
   /** Short text at the right edge: a duration or a call count. */
   meta?: string
+  /** What a narrow row shows of `meta`: the duration of a round without its status word. */
+  metaShort?: string
   /** Lanes that leave the coordinator (dispatch) or return to it (merge) on this row. */
   workers?: string[]
   dispatchId?: string
@@ -132,15 +134,25 @@ function endingOf(status: NodeStatus): Ending {
   return status === 'done' || status === 'cancelled' ? status : 'failed'
 }
 
-function roundMeta(dispatch: DispatchInfo, status: NodeStatus, now: number, lang: Lang): string {
+/** The status and duration of a round, and the duration alone for a narrow row. */
+function roundMeta(dispatch: DispatchInfo, status: NodeStatus, now: number, lang: Lang): { meta: string; metaShort: string } {
   const start = dispatch.dispatchedAt
   const shown = TEXT[lang].status[status]
-  if (isDispatchSettled(dispatch)) {
-    const took = start !== null && dispatch.completedAt !== null ? formatDuration(dispatch.completedAt - start, lang) : ''
-    return status === 'done' ? took : [shown, took].filter(Boolean).join(' ')
-  }
-  const elapsed = start !== null ? formatDuration(now - start, lang) : ''
-  return [shown, elapsed].filter(Boolean).join(' ')
+  const settled = isDispatchSettled(dispatch)
+  const end = settled ? dispatch.completedAt : now
+  const duration = start !== null && end !== null ? formatDuration(end - start, lang) : ''
+  // Why: a finished round is the normal case, so it shows the duration without a status word.
+  const meta = settled && status === 'done' ? duration : [shown, duration].filter(Boolean).join(' ')
+  return { meta, metaShort: duration || meta }
+}
+
+/**
+ * The tooltip of a row's title. It holds what a narrow row leaves out: the whole title, the
+ * status with the duration or the call count, the clock, and the note of a round.
+ */
+export function rowTitle(row: GraphRow, clock: string): string {
+  const facts = [row.meta, clock].filter(Boolean).join(' · ')
+  return [row.label, facts, row.kind === 'round' ? row.detail?.note : ''].filter(Boolean).join('\n')
 }
 
 export function buildGraph(
@@ -261,7 +273,7 @@ export function buildGraph(
       kind: 'round',
       status,
       label: text.roundTitle[verb](task?.name ?? dispatch.taskId),
-      meta: roundMeta(dispatch, status, now, lang),
+      ...roundMeta(dispatch, status, now, lang),
       dispatchId: dispatch.id,
       expanded: showSteps,
       open: isOpen(roundKey),

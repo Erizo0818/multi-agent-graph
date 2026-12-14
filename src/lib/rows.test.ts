@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { drawnAs, drawOrder } from './direction'
 import { layoutRows } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
-import { buildGraph, COORDINATOR, laneTags, shortName, type ViewOptions } from './rows'
+import { buildGraph, COORDINATOR, laneTags, rowTitle, shortName, type ViewOptions } from './rows'
 import type { Step, StepLabel } from './steps'
 
 const T0 = Date.UTC(2026, 11, 13, 20, 43, 39)
@@ -299,6 +299,33 @@ test('the same Run in English: same rows, keys, lanes and colors, other words', 
   assert.equal(en.rows[7].detail?.note, 'agent: antigravity · Status: Done')
   assert.equal(zh.rows[7].detail?.note, 'agent：antigravity · 状态：完成')
   assert.equal(zh.rows[16].meta, '运行中 1分05秒')
+  // A narrow row shows a round's duration without the status word; a step's count stays as it is.
+  assert.deepEqual(
+    en.rows.filter((row) => row.meta).map((row) => [row.kind, row.metaShort ?? null]),
+    [
+      ['round', '1m 05s'],
+      ['round', '55s'],
+      ['round', '1m 39s'],
+      ['step', null],
+      ['round', '1m 00s'],
+      ['round', '1m 05s']
+    ]
+  )
+  assert.equal(zh.rows[16].metaShort, '1分05秒')
+})
+
+test('the tooltip of a title holds what a narrow row leaves out', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A', [], 'dispatched')],
+    [dispatch('cA', 'tA', at(35), null, { activity: 'blocked' })]
+  )
+  const graph = buildGraph(snapshot, { cA: stepsOf('cA', [step(at(40), 'a1', 3)]) }, { ...VIEW, expanded: ['cA'] }, at(95))
+  const byKind = (kind: string) => graph.rows.find((row) => row.kind === kind)!
+  assert.equal(rowTitle(byKind('round'), '04:44:14'), '审查 A\n阻塞 1分00秒 · 04:44:14\nagent：antigravity · 状态：阻塞')
+  assert.equal(rowTitle(byKind('step'), '04:44:19'), 'a1\n3 次调用 · 04:44:19')
+  assert.equal(rowTitle(byKind('dispatch'), '04:44:14'), '派发 A\n04:44:14')
+  // A row without a clock or a duration keeps its title alone.
+  assert.equal(rowTitle(byKind('wait'), ''), '等待 A 的报告')
 })
 
 test('a task that waits for others names them in the language of the panel', () => {
