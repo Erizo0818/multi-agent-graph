@@ -1340,8 +1340,11 @@ function renderFoot(): void {
   // above, so that a narrow footer cannot cut it off.
   const apart = summary?.apartRounds && parts.length ? summary.apartRounds : 0
   if (apart) parts[0] = text.footWhole(parts[0])
+  const noteWasHidden = footNote.hidden
   footNote.hidden = apart === 0
   footNote.textContent = apart ? text.footApart(apart) : ''
+  // Why: the line changes the graph's height; the resize observer would follow only after this task.
+  if (footNote.hidden !== noteWasHidden && following) toNewest()
   footDot.style.background = color
   footText.classList.toggle('err', lastError !== null)
   footText.textContent = lastError !== null ? text.readFailed(errorText(lang, lastError)) : parts.join(' · ')
