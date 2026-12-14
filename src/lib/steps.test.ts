@@ -170,6 +170,52 @@ test('a command inside a shell wrapper is shown without the wrapper', () => {
   ])
 })
 
+test('a command inside the script of an exec tool is read as a command', () => {
+  const exec = (script: string): TranscriptMessage => call('exec', script)
+  const result: TranscriptMessage = { id: 'tool-result', timestamp: 0, role: 'tool', blocks: [{ type: 'tool-result' }] }
+  const steps = splitSteps(
+    [
+      user(),
+      exec('// @exec: {"yield_time_ms": 65000}\ntext(await tools.exec_command({cmd:"sleep 20",yield_time_ms:60000}))\n'),
+      result,
+      exec(`text(await tools.exec_command({cmd:"wc -l ${ROOT}/package.json"}))\n`),
+      result,
+      exec(
+        '// @exec: {"yield_time_ms": 65000}\n' +
+          "text(await tools.exec_command({cmd:'orca orchestration send --type worker_done --subject \"G done\" --body \"26 lines\"',yield_time_ms:60000}))\n"
+      ),
+      user(undefined, 'mail-notice'),
+      exec('text(await tools.exec_command({ "cmd": "printf \\"a\\\\tb\\" | wc -c" }))'),
+      user(undefined, 'mail-notice'),
+      exec('text(await tools.exec_command({cmd:`echo one`}))\ntext(await tools.exec_command({cmd:"echo two"}))'),
+      user(undefined, 'mail-notice'),
+      // Orca cut this script inside the command, before its `send`.
+      exec('text(await tools.exec_command({cmd:"BODY=\'all 11 files checked\n… (truncated)'),
+      user(undefined, 'mail-notice'),
+      // A script without a command stays what it is.
+      exec('text(await tools.read_notes({topic:"layout"}))')
+    ],
+    { root: ROOT }
+  )
+  assert.deepEqual(
+    steps.filter((step) => step.kind === 'step').map((step) => step.label),
+    [
+      { key: 'report' },
+      { key: 'raw', text: 'printf "a\\tb" | wc -c' },
+      { key: 'raw', text: 'echo one ; echo two' },
+      { key: 'report' },
+      { key: 'raw', text: 'text(await tools.read_notes({topic:"layout"}))' }
+    ]
+  )
+  assert.deepEqual(
+    steps[1].tools.map((tool) => tool.arg),
+    ['sleep 20', 'wc -l package.json', 'orca orchestration send --type worker_done --subject "G done" --body "26 lines"']
+  )
+  assert.equal(steps[1].toolCount, 3)
+  assert.equal(steps[3].mono, true)
+  assert.equal(steps[steps.length - 1].mono, false)
+})
+
 test('only the first tool calls are kept, the count is exact, failures are marked', () => {
   const messages = [reasoning('many')]
   for (let index = 0; index < 9; index += 1) messages.push(call('execute', { command: `echo ${index}` }, index === 2 ? 'failed' : 'completed'))

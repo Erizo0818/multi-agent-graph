@@ -105,11 +105,29 @@ function unwrapShell(command: string): string {
   return quote === "'" ? inner.split(`'\\''`).join("'").split(`'"'"'`).join("'") : inner.replace(/\\(["$`\\])/g, '$1')
 }
 
+/**
+ * `tools.exec_command({cmd:"<command>"})`: a Codex agent in a terminal hands its `exec` tool a
+ * script, and the command is a string in it. The closing quote is missing when Orca cut the script.
+ */
+const SCRIPT_COMMAND = /\bexec_command\(\s*\{\s*["']?cmd["']?\s*:\s*("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?)/g
+const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r' }
+
+function scriptCommands(script: string): string[] {
+  return [...script.matchAll(SCRIPT_COMMAND)].map(([, literal]) => {
+    const closed = literal.length > 1 && literal.endsWith(literal[0])
+    return literal.slice(1, closed ? -1 : undefined).replace(/\\(.)/gs, (_, char: string) => ESCAPES[char] ?? char)
+  })
+}
+
 function rawTool(block: TranscriptBlock, root: string | null): RawTool {
   const name = block.name ?? 'tool'
   const failed = block.state === 'failed'
   const input = block.input
-  if (typeof input === 'string') return { name, kind: 'other', full: clean(input, root), failed }
+  if (typeof input === 'string') {
+    const commands = scriptCommands(input)
+    if (commands.length) return { name, kind: 'exec', full: unwrapShell(clean(commands.join(' ; '), root)), failed }
+    return { name, kind: 'other', full: clean(input, root), failed }
+  }
   if (!input || typeof input !== 'object') return { name, kind: 'other', full: '', failed }
   const record = input as Record<string, unknown>
   const command = stringField(record, COMMAND_KEYS)
