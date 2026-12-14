@@ -47,28 +47,22 @@
       }
 
       /*
-       * Toolbar: two menus like Git Graph's Repo and Branches. Both rows share three columns,
-       * label, menu and tools, so that the menus and the tools line up on both sides.
+       * Toolbar: one row, as in Agent Flow. The menus share the width the buttons leave; the Run
+       * menu gets the largest part. A narrow panel drops, in turn, what it can do without (see
+       * the container queries below). Nothing scrolls sideways.
        */
       .bar {
         flex: none;
-        padding: 8px 8px 6px;
+        padding: 8px;
         border-bottom: 1px solid var(--line);
-        display: grid;
-        grid-template-columns: 50px minmax(0, 1fr) auto;
+        display: flex;
         align-items: center;
         gap: 6px;
         position: relative;
-      }
-      .cap {
-        color: var(--mut);
-        font-size: 11px;
-      }
-      .tools {
-        display: flex;
-        gap: 6px;
+        container: bar / inline-size;
       }
       .pick {
+        flex: 2 1 0;
         min-width: 0;
         height: 24px;
         padding: 0 6px 0 8px;
@@ -81,16 +75,32 @@
         cursor: pointer;
         text-align: left;
       }
+      #run-pick {
+        flex-grow: 3;
+      }
+      #workers-pick {
+        max-width: 200px;
+      }
       .pick:hover,
       .pick[aria-expanded='true'] {
         background: var(--soft);
       }
-      .pick span {
+      .pick .v {
         flex: 1;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      /* Names a menu that has no word of its own; it turns blue while that menu leaves something out. */
+      .pick .pi {
+        flex: none;
+        width: 13px;
+        height: 13px;
+        color: var(--mut);
+      }
+      .pick.on .pi {
+        color: var(--run);
       }
       .pick::after {
         content: '';
@@ -99,9 +109,9 @@
         border-top-color: var(--mut);
         margin-top: 4px;
       }
-      /* The two buttons share the width of the tools column, which the `detail` switch can set. */
       .icon {
-        flex: 1 0 24px;
+        flex: none;
+        width: 24px;
         height: 24px;
         padding: 0;
         border: 1px solid var(--line);
@@ -126,6 +136,7 @@
         transform: rotate(180deg);
       }
       .sw {
+        flex: none;
         height: 24px;
         padding: 0 8px;
         display: flex;
@@ -143,12 +154,42 @@
       .sw:has(input:checked) {
         background: var(--soft);
       }
+      /* Each step names the panel width; the toolbar's own width is 16px less. */
+      @container bar (width < 464px) {
+        /* Below 480: the switch keeps its box; its tooltip names it. */
+        .sw {
+          padding: 0 5px;
+        }
+        .sw span {
+          display: none;
+        }
+      }
+      @container bar (width < 424px) {
+        /* Below 440: the Workers menu shows its mark only; the mark is blue while workers are hidden. */
+        #workers-pick {
+          flex: none;
+        }
+        #workers-pick .v {
+          display: none;
+        }
+      }
+      @container bar (width < 264px) {
+        /* Below 280: no refresh button. Orca's events and the polls keep the graph current. */
+        #refresh {
+          display: none;
+        }
+      }
+      @container bar (width < 224px) {
+        /* Below 240: no detail switch. */
+        .sw {
+          display: none;
+        }
+      }
 
+      /* A menu opens under its button; the script sets its place and width. */
       .menu {
         position: absolute;
         z-index: 5;
-        left: 64px;
-        right: 8px;
         max-height: min(60vh, 420px);
         overflow: auto;
         padding: 4px;
@@ -519,25 +560,29 @@
   </head>
   <body>
     <header class="bar">
-      <span class="cap">Run</span>
-      <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
-      <div class="tools">
-        <button class="icon" id="turn">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M8 2.5v10.6" />
-            <path d="M4 9.4l4 4 4-4" />
-          </svg>
-        </button>
-        <button class="icon" id="refresh">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
-            <path d="M13.6 2.2v2.6H11" />
-          </svg>
-        </button>
-      </div>
-      <span class="cap">Workers</span>
-      <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
-      <label class="sw"><input type="checkbox" id="detail" />detail</label>
+      <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span class="v">…</span></button>
+      <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false">
+        <svg class="pi" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <path d="M3.5 2.5v11M8 2.5v11M12.5 2.5v11" />
+          <circle cx="3.5" cy="5" r="1.6" fill="currentColor" />
+          <circle cx="8" cy="9" r="1.6" fill="currentColor" />
+          <circle cx="12.5" cy="6.5" r="1.6" fill="currentColor" />
+        </svg>
+        <span class="v">…</span>
+      </button>
+      <button class="icon" id="turn">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 2.5v10.6" />
+          <path d="M4 9.4l4 4 4-4" />
+        </svg>
+      </button>
+      <button class="icon" id="refresh">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+          <path d="M13.6 2.2v2.6H11" />
+        </svg>
+      </button>
+      <label class="sw"><input type="checkbox" id="detail" /><span>detail</span></label>
       <div class="menu" id="menu" hidden></div>
     </header>
     <main id="scroll"><div id="graph"></div></main>

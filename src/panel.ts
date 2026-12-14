@@ -40,6 +40,8 @@ const BEATS = 5
 /** While a Run has running work, an event also re-reads the Run list when it is older than this. */
 const RUNS_STALE_MS = 60_000
 const LOG_FLUSH_MS = 300
+/** A menu is at least this wide, so that a narrow button still opens a readable one. */
+const MENU_MIN_WIDTH = 260
 const RETRY_BASE_MS = 3_000
 const RETRY_MAX_MS = 30_000
 /** Bump the version when a cached shape changes; older entries are dropped on load. */
@@ -50,6 +52,7 @@ const CACHE_LIMIT = 80
 const byId = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 const runPick = byId<HTMLButtonElement>('run-pick')
 const workersPick = byId<HTMLButtonElement>('workers-pick')
+const bar = runPick.parentElement as HTMLElement
 const detailBox = byId<HTMLInputElement>('detail')
 const turnButton = byId<HTMLButtonElement>('turn')
 const refreshButton = byId<HTMLButtonElement>('refresh')
@@ -858,20 +861,32 @@ function renderGraph(): void {
   }
 }
 
+/** Writes a menu button's text, and its tooltip and name, which also say which menu it is. */
+function writePick(pick: HTMLButtonElement, value: string, title: string): void {
+  const label = pick.querySelector<HTMLElement>('.v')!
+  if (label.textContent !== value) label.textContent = value
+  if (pick.title !== title) {
+    pick.title = title
+    pick.setAttribute('aria-label', title)
+  }
+}
+
 function renderToolbar(): void {
   const runId = currentRunId()
   const run = runs.find((item) => item.id === runId) ?? snapshot?.run
-  runPick.firstElementChild!.textContent = run ? run.objective : runsLoaded ? text.noRun : '…'
-  runPick.title = run ? `${run.objective}${text.paren(run.id)}` : ''
+  const runText = run ? run.objective : runsLoaded ? text.noRun : '…'
+  writePick(runPick, runText, text.runTitle(run ? `${run.objective}${text.paren(run.id)}` : runText))
   runPick.setAttribute('aria-expanded', String(view.menu === 'run'))
   const workers = graph?.lanes.filter((lane) => lane.id !== COORDINATOR) ?? []
   const shown = workers.filter((lane) => !lane.hidden)
-  workersPick.firstElementChild!.textContent =
+  const workersText =
     shown.length === workers.length
       ? text.allShown
       : shown.length
         ? text.someShown(text.list(shown.map((lane) => lane.tag)), shown.length, workers.length)
         : text.noneShown(workers.length)
+  writePick(workersPick, workersText, text.workersTitle(workersText))
+  workersPick.classList.toggle('on', shown.length < workers.length)
   workersPick.setAttribute('aria-expanded', String(view.menu === 'workers'))
   detailBox.checked = view.detail
   const turnTitle = view.dir === 'down' ? text.timeDown : text.timeUp
@@ -924,10 +939,25 @@ const STATUS_VAR: Record<string, string> = {
   idle: 'idle'
 }
 
+function menuPick(): HTMLButtonElement | null {
+  return view.menu === 'run' ? runPick : view.menu === 'workers' ? workersPick : null
+}
+
+/** Puts the menu under its button: at least `MENU_MIN_WIDTH` wide, and never past the toolbar. */
+function placeMenu(): void {
+  const pick = menuPick()
+  if (!pick) return
+  const room = bar.clientWidth - 16
+  const width = Math.min(room, Math.max(pick.offsetWidth, MENU_MIN_WIDTH))
+  menu.style.top = `${pick.offsetTop + pick.offsetHeight + 4}px`
+  menu.style.left = `${Math.max(8, Math.min(pick.offsetLeft, 8 + room - width))}px`
+  menu.style.width = `${width}px`
+}
+
 function renderMenu(): void {
   menu.hidden = view.menu === null
   if (view.menu === null) return
-  menu.style.top = view.menu === 'run' ? '34px' : '64px'
+  placeMenu()
   // Why: a render that changes nothing in the menu leaves its buttons alone, for the same reason.
   const key = JSON.stringify(
     view.menu === 'run'
@@ -1107,6 +1137,7 @@ scroller.addEventListener('scroll', () => {
 new ResizeObserver(() => {
   if (following) toNewest()
 }).observe(scroller)
+new ResizeObserver(placeMenu).observe(bar)
 
 /** Takes over a view that was written elsewhere (the worker's `view.set`), when it is newer. */
 async function adoptStoredView(): Promise<void> {
