@@ -81,17 +81,29 @@ export type ViewOptions = {
   open: string[]
   /** Expand every round to steps and open every detail block. */
   detail: boolean
+  /** Dispatch ids in another project than the one shown: neither their rounds nor their coordinator rows are drawn. */
+  apart?: string[]
 }
 
 export type Graph = {
-  /** Every lane, hidden ones included, coordinator first. */
+  /** Every lane, hidden ones included, coordinator first; not the lanes whose rounds are all apart. */
   lanes: Lane[]
   rows: GraphRow[]
   /** Lanes whose latest round is still unsettled. */
   runningLanes: string[]
   /** Dispatches that are expanded, so their steps are needed. */
   wantedSteps: string[]
-  summary: { tasks: number; rounds: number; liveDispatches: number; liveTasks: number; startedAt: number | null; endedAt: number | null }
+  /** Counts the whole Run, apart dispatches included; `apartRounds` and `apartWorkers` say how many are not drawn. */
+  summary: {
+    tasks: number
+    rounds: number
+    liveDispatches: number
+    liveTasks: number
+    startedAt: number | null
+    endedAt: number | null
+    apartRounds: number
+    apartWorkers: number
+  }
 }
 
 /** `error` is the message as the worker sent it; it is put into words when the row is built. */
@@ -190,8 +202,12 @@ export function buildGraph(
   const shorts = ordered.map((lane) => shortName(lane.name))
   const tags = laneTags(shorts)
   const hidden = new Set(view.hidden)
+  const apart = new Set(view.apart ?? [])
+  // Why: tags and colors are given over every lane, so a lane keeps them when another project is shown.
   const workerLanes: Lane[] = ordered.map((lane, index) => {
-    const rounds = laneRounds.get(lane.id)!
+    const all = laneRounds.get(lane.id)!
+    const drawn = all.filter((round) => !apart.has(round.id))
+    const rounds = drawn.length ? drawn : all
     return {
       id: lane.id,
       name: lane.name,
@@ -203,6 +219,7 @@ export function buildGraph(
       workspace: [...rounds].reverse().find((round) => round.workspace)?.workspace ?? null
     }
   })
+  const outside = new Set(workerLanes.filter((lane) => laneRounds.get(lane.id)!.every((round) => apart.has(round.id))).map((lane) => lane.id))
   const laneById = new Map<string, Lane>(workerLanes.map((lane) => [lane.id, lane]))
   const laneIndex = new Map<string, number>(workerLanes.map((lane, index) => [lane.id, index + 1]))
   laneIndex.set(COORDINATOR, 0)
@@ -251,6 +268,7 @@ export function buildGraph(
     const end = settled ? Math.max(dispatch.completedAt ?? start, start) : null
     laneClock.set(lane, end ?? start)
     if (end !== null) endedAt = Math.max(endedAt ?? 0, end)
+    if (apart.has(dispatch.id)) continue
     if (!settled && !runningLanes.includes(lane)) runningLanes.push(lane)
     if (hidden.has(lane)) continue
 
@@ -365,9 +383,9 @@ export function buildGraph(
     })
   }
 
-  const waiting = [...new Set(liveDispatches.map((dispatch) => laneOfDispatch(dispatch, dispatchById)))].filter(
-    (lane) => !hidden.has(lane)
-  )
+  const waiting = [
+    ...new Set(liveDispatches.filter((dispatch) => !apart.has(dispatch.id)).map((dispatch) => laneOfDispatch(dispatch, dispatchById)))
+  ].filter((lane) => !hidden.has(lane))
   if (waiting.length) {
     waiting.sort((a, b) => laneIndex.get(a)! - laneIndex.get(b)!)
     push({
@@ -399,7 +417,7 @@ export function buildGraph(
     workspace: null
   }
   return {
-    lanes: [coordinator, ...workerLanes],
+    lanes: [coordinator, ...workerLanes.filter((lane) => !outside.has(lane.id))],
     rows: rows.map(({ seq: _seq, ...row }) => row),
     runningLanes,
     wantedSteps,
@@ -409,7 +427,9 @@ export function buildGraph(
       liveDispatches: liveDispatches.length,
       liveTasks: snapshot.tasks.filter(isTaskLive).length,
       startedAt,
-      endedAt: liveDispatches.length ? null : endedAt
+      endedAt: liveDispatches.length ? null : endedAt,
+      apartRounds: dispatches.filter((dispatch) => apart.has(dispatch.id)).length,
+      apartWorkers: outside.size
     }
   }
 }

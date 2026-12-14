@@ -487,3 +487,51 @@ test('a lane has the workspace of its newest dispatch that records one', () => {
     ]
   )
 })
+
+test('in one project: lanes all in another project go, their coordinator rows too, and tags stay', () => {
+  // B and C ran in another project; A and D in this one.
+  const view = { ...VIEW, apart: ['cB', 'cC'] }
+  assert.deepEqual(summary(reviewRun(), view), [
+    'O start 创建 Run',
+    'O dispatch 派发 A',
+    'tA round 审查 A：src/api/',
+    'O merge 收到 A 的报告',
+    'O dispatch 派发 D',
+    'tD round 复核 D：复核改动',
+    'O merge 收到 D 的报告'
+  ])
+  const graph = buildGraph(reviewRun(), {}, view)
+  assert.deepEqual(
+    graph.lanes.map((lane) => [lane.id, lane.tag, lane.color]),
+    buildGraph(reviewRun(), {}, VIEW)
+      .lanes.filter((lane) => lane.id !== 'tB' && lane.id !== 'tC')
+      .map((lane) => [lane.id, lane.tag, lane.color])
+  )
+  // The footer still counts the whole Run, and says how much is not drawn.
+  assert.deepEqual([graph.summary.rounds, graph.summary.tasks, graph.summary.apartRounds, graph.summary.apartWorkers], [4, 4, 2, 2])
+  assert.equal(graph.summary.endedAt, at(626, 594))
+})
+
+test('in one project: a lane that moved keeps only its rounds in this project, and their status', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A')],
+    [
+      dispatch('c1', 'tA', at(35), at(100, 500), { status: 'failed', workerState: 'failed', failure: 'crashed', reportSubject: null }),
+      dispatch('c2', 'tA', at(100), null, { retryOf: 'c1' })
+    ]
+  )
+  // The retry runs in another project: only the failed first round is drawn, and nothing runs here.
+  const here = buildGraph(snapshot, {}, { ...VIEW, apart: ['c2'] })
+  assert.deepEqual(
+    here.rows.map((row) => `${row.kind} ${row.status} ${row.label}`),
+    ['start done 创建 Run', 'dispatch done 派发 A', 'round failed 审查 A', 'merge failed A 失败']
+  )
+  assert.deepEqual([here.lanes[1].status, here.runningLanes, here.summary.liveDispatches], ['failed', [], 1])
+  // In the retry's project: only the retry, still running, and the coordinator waits for it.
+  const there = buildGraph(snapshot, {}, { ...VIEW, apart: ['c1'] })
+  assert.deepEqual(
+    there.rows.map((row) => `${row.kind} ${row.status} ${row.label}`),
+    ['start done 创建 Run', 'dispatch done 重试 A', 'round running 重试：审查 A', 'wait waiting 等待 A 的报告']
+  )
+  assert.deepEqual([there.lanes[1].status, there.runningLanes], ['running', ['tA']])
+})
