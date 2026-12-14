@@ -4,6 +4,10 @@ English | [简体中文](README.zh-CN.md)
 
 MAG is an Orca plugin. It shows one orchestration (a Run) as a vertical graph in Orca's right sidebar. The coordinator is the leftmost column, each worker has its own column, and the rows are in time order. By default, time runs down: the oldest row is at the top and the newest at the bottom, the same order as a chat. You can turn it up, so that the newest row is at the top, as in Git Graph.
 
+<p><img src="docs/images/graph-en.png" width="420" alt="The MAG panel showing a Run with five workers. Lines fork from the coordinator column and merge back at each report. One worker runs, one waits, one has failed and was retried, and the rest are done."></p>
+
+The pictures use made-up data.
+
 ## Install
 
 ### Requirements
@@ -84,6 +88,8 @@ The commands in "Direction", "Projects" and "Language" below use `orca plugin de
 
 A worker can start subagents: Claude with the `Agent` tool (`Task` in older versions), Codex with `spawn_agent`. In an expanded round, MAG draws them under the step that started them.
 
+<p><img src="docs/images/steps-en.png" width="420" alt="A round expanded into its steps. A step that started two subagents has a row for each subagent, with thin lines that leave the worker's line and come back at the next step. One subagent shows its report, and a later step shows the tool calls it made."></p>
+
 - The subagents of one step are one row, for example "3 subagents", with the time from the first start to the last result. When one failed or still runs, the row says so before the time. Click the row to show one row for each subagent, with its description, its type and its duration. The node colour gives its status. Click a subagent to see the report that it returned. The `detail` switch expands these rows too.
 - A thin line leaves the worker's line at the step that started the subagents. It comes back at the step during which the result came back, and at the earliest at the next step. Parallel subagents have parallel thin lines.
 - A background subagent says "background" in its row. It runs until its result comes back: its node pulses, and its line goes on to the newest step.
@@ -108,6 +114,8 @@ orca plugin dev request local.mag view.set --data '{"dir":"up"}'
 ## Projects
 
 The project menu is the first menu of the toolbar. When it shows one project, the Run menu lists only the Runs of that project, and the graph and the Workers menu show only the workers of that project.
+
+<p><img src="docs/images/projects-en.png" width="420" alt="The open project menu: Current project (demo-app), All projects with 4 Runs, then demo-app, mobile-client and infra-tools with their Run counts."></p>
 
 - "Current project" is the default. It follows the workspace that is focused in Orca: when you focus a workspace of another project, the Run list changes. When no workspace is focused, or the focused workspace is in no project, the panel shows all projects.
 - "All projects" lists every Run. Under it are the projects that have Runs, with the Run count. A remote project also shows its host.
@@ -338,6 +346,8 @@ orca plugin dev load .
 ```
 
 The first `dev load` returns `approval_required`, with the access and a fingerprint. After you check the access, run it again with `--approve <fingerprint>`.
+
+The pictures of this README are in `docs/images/`. They show made-up data. Orca installs a plugin from GitHub with every file of its repository except `.git`, so the pictures (about 0.85 MB) are in an installed copy too. The plugin does not load them.
 
 ### Type check
 
