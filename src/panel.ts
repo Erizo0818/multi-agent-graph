@@ -980,10 +980,14 @@ workersPick.onclick = () => setView({ menu: view.menu === 'workers' ? null : 'wo
 detailBox.onchange = () => setView({ detail: detailBox.checked })
 refreshButton.onclick = () => void enqueue(refreshAll)
 document.addEventListener('pointerdown', (event) => {
+  // Why: the place from before the panel was hidden is for the first draws only. Its row can
+  // come late, with the steps of a running worker, and must not move the view under the user.
+  savedPlace = null
   const target = event.target as HTMLElement
   if (view.menu !== null && !target.closest('#menu, .pick')) setView({ menu: null })
 })
 document.addEventListener('keydown', (event) => {
+  savedPlace = null
   if (event.key === 'Escape' && view.menu !== null) setView({ menu: null })
 })
 
