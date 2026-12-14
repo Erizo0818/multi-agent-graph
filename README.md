@@ -77,7 +77,7 @@ The commands in "Direction", "Projects" and "Language" below use `orca plugin de
 - Click the node of a worker to expand it into steps. A step is a stretch of thinking and the tool calls after it. The steps are on the later side of their round: below it when time runs down, with the oldest step first; above it when time runs up, with the newest step first.
 - When the panel opens, it stays at the newest end and follows the newest row. This end is the bottom when time runs down, and the top when time runs up. After you scroll away to read older rows, new rows and steps do not move the row that you read. If you click a row after you scroll away, that row stays in place and its steps expand from it.
 - Click a step to see its tool calls. The `detail` switch expands all of them at once.
-- The toolbar at the top is one row: the Run menu (the newest by default), the project menu (the current project by default), the Workers menu (more than one choice, all shown by default), the arrow button that turns the time direction, the refresh button, and the `detail` switch. "Narrow panel" tells what a narrow panel hides.
+- The toolbar at the top is one row: the project menu (the current project by default), the Run menu (the newest by default), the Workers menu (more than one choice, all shown by default), the arrow button that turns the time direction, the refresh button, and the `detail` switch. "Narrow panel" tells what a narrow panel hides.
 - While a Run is running, the panel refreshes on agent status events. Running nodes pulse, and dots move along the active lines in the direction of time.
 
 ## Direction
@@ -94,13 +94,27 @@ orca plugin dev request local.mag view.set --data '{"dir":"up"}'
 
 ## Projects
 
-The project menu is between the Run menu and the Workers menu. It lists the Runs of one project.
+The project menu is the first menu of the toolbar. When it shows one project, the Run menu lists only the Runs of that project, and the graph and the Workers menu show only the workers of that project.
 
 - "Current project" is the default. It follows the workspace that is focused in Orca: when you focus a workspace of another project, the Run list changes. When no workspace is focused, or the focused workspace is in no project, the panel shows all projects.
 - "All projects" lists every Run. Under it are the projects that have Runs, with the Run count. A remote project also shows its host.
 - A choice of "All projects" or of a project stays, also when the focus changes, until you choose "Current project" again. While the choice is not "Current project", the folder icon is blue.
 - When the current project has no Run, the graph says so, with a button that shows all projects.
 - When the selected Run is not in the list, the panel shows the newest Run of the list.
+
+### Workers of a project
+
+A Run can have workers in more than one project. When the panel shows one project:
+
+- The graph draws only the rounds that ran in this project. A worker with no round here has no lane, and the coordinator column has no dispatch or report rows for it. Tags and colours do not change, so worker C is still C in every project.
+- When a worker moved to another project for a retry or a follow-up, its lane stays and has only its rounds in this project.
+- A round whose workspace is in no known project is drawn only under "All projects".
+- A round that MAG has not placed yet is drawn, as a Run that is not placed yet is listed.
+- The Workers menu lists only the workers of this project. A line under them says how many workers it leaves out.
+- The project filter comes first; the Workers menu chooses among the workers that are left. The filter does not change your choices in the Workers menu. "Show all" shows the workers that the menu lists, and a worker that you hid in another project stays hidden there.
+- The footer still counts the whole Run: tasks, rounds, the time, and the running workers. When rounds are left out, it starts with "Whole Run:" and ends with the number of rounds that are not drawn.
+
+Under "All projects", and under "Current project" when no workspace is focused, the panel shows every worker.
 
 You can also choose with a command:
 
@@ -136,6 +150,7 @@ Each worker in the Workers menu shows, in grey after its task, the name of the w
 
 - MAG reads the workers of each Run once (1 `worker-list`, 3 Runs at a time) and keeps the place in the cache. Opening the panel again reads only Runs that are not in the cache.
 - For the selected Run, MAG uses the read that it does anyway. It places the Run again only when the Run has a new dispatch. So the filter adds no command while a Run is running.
+- The place of a Run also gives the project of each dispatch, so drawing the workers of one project costs no command.
 - The refresh button places again the Runs that still have work open.
 - When the focus changes, Orca sends `workspace.changed`, often a few times. The panel waits 300 milliseconds after the last one, and then reads the focused workspace. The workspace and project lists are cached for 30 seconds. These reads go to Orca itself and run no command.
 
@@ -152,11 +167,11 @@ The toolbar never scrolls sideways and its parts never overlap. When the panel i
 | 480 pixels or more | Nothing |
 | 440 to 480 | The word `detail`. The switch stays |
 | 380 to 440 | The text of the Workers menu. Its icon stays |
-| 280 to 380 | The text of the project menu. Its icon stays |
-| 240 to 280 | The refresh button |
+| 320 to 380 | The refresh button |
+| 240 to 320 | The text of the project menu. Its icon stays |
 | Less than 240 | The `detail` switch |
 
-Each tier also hides what the tiers above it hide. The Run menu always keeps its text. The tooltip of each menu has its full value. A menu that opens is at least 260 pixels wide (the Workers menu 340 pixels, when the panel has room) and stays inside the panel.
+Each tier also hides what the tiers above it hide. The project menu keeps its text longer than the Workers menu and the refresh button. The Run menu always keeps its text. The tooltip of each menu has its full value. A menu that opens is at least 260 pixels wide (the Workers menu 340 pixels, when the panel has room) and stays inside the panel.
 
 ### Rows
 
