@@ -56,6 +56,13 @@ test('English counts take the singular for one', () => {
   assert.equal(TEXT.zh.footEnded(3, 4), '已结束 · 3 个任务 · 4 轮')
 })
 
+test('the direction button names the direction and what a click does, in both languages', () => {
+  assert.match(TEXT.zh.timeDown, /向下.*底部.*点击改为向上/)
+  assert.match(TEXT.zh.timeUp, /向上.*顶部.*点击改为向下/)
+  assert.match(TEXT.en.timeDown, /down.*bottom.*Click.*up/)
+  assert.match(TEXT.en.timeUp, /up.*top.*Click.*down/)
+})
+
 test('no English text holds a Chinese character', () => {
   const texts: string[] = []
   const collect = (value: unknown): void => {

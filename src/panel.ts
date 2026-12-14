@@ -50,6 +50,7 @@ const byId = <T extends HTMLElement>(id: string): T => document.getElementById(i
 const runPick = byId<HTMLButtonElement>('run-pick')
 const workersPick = byId<HTMLButtonElement>('workers-pick')
 const detailBox = byId<HTMLInputElement>('detail')
+const turnButton = byId<HTMLButtonElement>('turn')
 const refreshButton = byId<HTMLButtonElement>('refresh')
 const menu = byId('menu')
 const scroller = byId('scroll')
@@ -833,6 +834,12 @@ function renderToolbar(): void {
         : text.noneShown(workers.length)
   workersPick.setAttribute('aria-expanded', String(view.menu === 'workers'))
   detailBox.checked = view.detail
+  const turnTitle = view.dir === 'down' ? text.timeDown : text.timeUp
+  turnButton.dataset.dir = view.dir
+  if (turnButton.title !== turnTitle) {
+    turnButton.title = turnTitle
+    turnButton.setAttribute('aria-label', turnTitle)
+  }
 }
 
 function menuItem(options: { checked: boolean; title: string; sub?: string; color?: string; status?: string; off?: boolean }): HTMLButtonElement {
@@ -1018,6 +1025,10 @@ runPick.onclick = () => setView({ menu: view.menu === 'run' ? null : 'run' })
 workersPick.onclick = () => setView({ menu: view.menu === 'workers' ? null : 'workers' })
 detailBox.onchange = () => setView({ detail: detailBox.checked })
 refreshButton.onclick = () => void enqueue(refreshAll)
+turnButton.onclick = () => {
+  scrollToNewest()
+  setView({ dir: view.dir === 'down' ? 'up' : 'down' })
+}
 document.addEventListener('pointerdown', (event) => {
   dropSavedPlace()
   const target = event.target as HTMLElement

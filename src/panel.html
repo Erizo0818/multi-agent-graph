@@ -120,6 +120,10 @@
       .icon.busy svg {
         animation: spin 0.9s linear infinite;
       }
+      /* The arrow shows which way time runs in the graph. */
+      .icon[data-dir='up'] svg {
+        transform: rotate(180deg);
+      }
       .sw {
         flex: none;
         height: 24px;
@@ -472,6 +476,12 @@
       <div class="line">
         <span class="cap">Run</span>
         <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
+        <button class="icon" id="turn">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 2.5v10.6" />
+            <path d="M4 9.4l4 4 4-4" />
+          </svg>
+        </button>
         <button class="icon" id="refresh">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
