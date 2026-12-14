@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mag",
   "name": "MAG",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Multi-Agent Graph: a Git Graph-like view of an Orca orchestration Run.",
   "engines": {
     "orca": ">=1.4.246"
