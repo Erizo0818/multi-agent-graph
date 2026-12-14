@@ -72,6 +72,7 @@ The commands in "Direction" and "Language" below use `orca plugin dev request lo
 - By default, the graph shows rounds. A round goes from one dispatch to one report, and it is one node.
 - A dispatch row in the coordinator column names the agent, model and effort of each worker, for example "Dispatch D, E (codex · gpt-6.3-astra · high)". Workers with the same three values share one bracket, and a semicolon separates the groups. The panel leaves out each value that Orca did not record, so an older dispatch can show only the agent.
 - The Workers menu shows the agents of each worker in grey, after its tag. When a worker used more than one agent, the menu lists them in the order they ran.
+- A round row shows the logo of its agent between the tag and the arrow, and the Workers menu shows it before each agent name. The logos are the ones Orca draws: OpenAI for codex, Claude for claude, and Antigravity for antigravity. Other agents get no logo; the menu and the tooltip still name them. A logo is never tinted, so the node keeps the status colour.
 - The title of a round has a tooltip with the agent, model, effort and status.
 - Click the node of a worker to expand it into steps. A step is a stretch of thinking and the tool calls after it. The steps are on the later side of their round: below it when time runs down, with the oldest step first; above it when time runs up, with the newest step first.
 - When the panel opens, it stays at the newest end and follows the newest row. This end is the bottom when time runs down, and the top when time runs up. After you scroll away to read older rows, new rows and steps do not move the row that you read. If you click a row after you scroll away, that row stays in place and its steps expand from it.
@@ -93,18 +94,19 @@ orca plugin dev request local.mag view.set --data '{"dir":"up"}'
 
 ## Narrow panel
 
-The text on the right of a row is the duration (or the call count) and the clock. When the panel is narrow and has many lanes, a row drops these first. It keeps at least 84 pixels for the title, which is about 6 Chinese characters and an ellipsis. The rules use the text width of the row: the panel width, minus the graph on the left, minus 22 pixels of padding.
+The text on the right of a row is the duration (or the call count) and the clock. When the panel is narrow and has many lanes, a row drops the agent logo first, and then these texts. It keeps at least 84 pixels for the title, which is about 6 Chinese characters and an ellipsis. The rules use the text width of the row: the panel width, minus the graph on the left, minus 22 pixels of padding.
 
 | Text width | What a row shows |
 | --- | --- |
-| 275 pixels or more | Everything |
+| 293 pixels or more | Everything |
+| 275 to 293 | Everything but the agent logo |
 | 218 to 275 | Rows with a duration or a call count drop the clock. A round has the same clock as its dispatch row |
 | 168 to 218 | The clock as in the tier above. The duration of a round drops the status word, such as "Running" or "Cancelled"; the node colour shows the status |
 | Less than 168 | Only the tag, the arrow and the title. No duration, call count or clock |
 
 Each tier also drops what the tiers above it drop.
 
-With 8 lanes, a panel that is 300 pixels wide is in the third tier, and one that is 260 pixels wide is in the fourth. The tooltip of the title has everything that a row drops: the full title, the status and duration, and the clock; for a round, also the agent, model, effort and status. A dispatch row has no duration, so its title gets all of the text width. When the title does not fit, the panel cuts it at the end, so the bracket with the agent goes first; the tooltip has the full row. When the text width is less than 116 pixels, the title also gets less than 84 pixels. With 8 lanes, this is a panel narrower than 233 pixels; with 14 lanes, narrower than 260 pixels.
+With 8 lanes, the panel must be at least 410 pixels wide to show the logos. A panel that is 300 pixels wide is in the fourth tier, and one that is 260 pixels wide is in the fifth. The tooltip of the title has everything that a row drops: the full title, the status and duration, and the clock; for a round, also the agent, model, effort and status. A dispatch row has no duration, so its title gets all of the text width. When the title does not fit, the panel cuts it at the end, so the bracket with the agent goes first; the tooltip has the full row. When the text width is less than 116 pixels, the title also gets less than 84 pixels. With 8 lanes, this is a panel narrower than 233 pixels; with 14 lanes, narrower than 260 pixels.
 
 ## Language
 
@@ -131,7 +133,12 @@ These are not translated: task titles, the Run objective, commands, tool names, 
 | `src/protocol.ts` | The request types between the panel and the worker. |
 | `src/lib/` | Pure functions: time parsing, steps, rows, line layout, the drawing direction, event matching and the refresh rules. The tests are in the same folder. |
 | `src/lib/i18n.ts` | The Chinese and English tables of all fixed text. |
+| `src/lib/agent-icons.ts` | The agent logos, copied from Orca. |
 | `src/panel.html`, `src/panel.ts` | The panel. HTML and SVG, with no dependencies and no build step. |
+
+## Agent logos
+
+The agent logos in `src/lib/agent-icons.ts` are copied without changes from Orca (MIT License, Copyright (c) 2026 Lovecast Inc.). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the source and the licence text. The logos are trademarks of their owners: OpenAI, Anthropic and Google. MAG is not affiliated with them or endorsed by them, and shows the logos only to tell which agent a worker runs.
 
 ## Data source
 
