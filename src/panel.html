@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -462,7 +462,7 @@
       <div class="line">
         <span class="cap">Run</span>
         <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
-        <button class="icon" id="refresh" title="刷新" aria-label="刷新">
+        <button class="icon" id="refresh">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
             <path d="M13.6 2.2v2.6H11" />
@@ -471,13 +471,13 @@
       </div>
       <div class="line">
         <span class="cap">Workers</span>
-        <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false"><span>显示全部</span></button>
-        <label class="sw" title="展开所有步骤和工具调用"><input type="checkbox" id="detail" />detail</label>
+        <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
+        <label class="sw"><input type="checkbox" id="detail" />detail</label>
       </div>
       <div class="menu" id="menu" hidden></div>
     </header>
     <main id="scroll"><div id="graph"></div></main>
-    <footer class="foot"><i class="dot" id="foot-dot"></i><span class="txt" id="foot-text">正在读取…</span><span id="foot-right"></span></footer>
+    <footer class="foot"><i class="dot" id="foot-dot"></i><span class="txt" id="foot-text"></span><span id="foot-right"></span></footer>
     <script type="module" src="panel.ts"></script>
   </body>
 </html>

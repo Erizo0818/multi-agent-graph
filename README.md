@@ -11,6 +11,20 @@ MAG 是一个 Orca 插件。它在右侧栏用一张竖向的图显示一次编�
 - 顶部有两个下拉：Run（默认最新）和 Workers（多选，默认全部显示）。
 - Run 在运行时，面板跟着 agent 的状态事件刷新。运行中的节点有脉冲，活动的线上有流动的点。
 
+## 语言
+
+面板有中文和英文两套文字。默认跟随 Orca 的界面语言：语言标记以 `zh` 开头时用中文，其他都用英文。Orca 的界面语言设成「跟随系统」、系统语言是英文时，面板是英文。
+
+固定用一种语言：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"lang":"zh"}'
+```
+
+`lang` 取 `auto`（默认）、`zh` 或 `en`。打开着的面板立刻换语言，已经展开的步骤也换。
+
+不翻译的内容：任务标题、Run 的目标、命令、工具名、agent 自己写的文字。泳道的顺序和颜色不随语言变。
+
 ## 结构
 
 | 文件 | 作用 |
@@ -21,6 +35,7 @@ MAG 是一个 Orca 插件。它在右侧栏用一张竖向的图显示一次编�
 | `src/run-store.ts` | 读一个 Run 的任务和派发，缓存已结束的部分。 |
 | `src/protocol.ts` | 面板和 worker 之间的请求类型。 |
 | `src/lib/` | 纯函数：时间解析、切步骤、生成行、连线布局、事件匹配和刷新规则。测试在同一目录。 |
+| `src/lib/i18n.ts` | 全部固定文字的中英文对照表。 |
 | `src/panel.html`、`src/panel.ts` | 面板。HTML 加 SVG，没有依赖，没有构建步骤。 |
 
 ## 数据来源
@@ -138,5 +153,7 @@ orca plugin dev request local.mag diag
 ```sh
 orca plugin dev request local.mag run.rows --data '{"runId":"<run_id>"}'
 ```
+
+`run.rows` 默认输出中文，因为 worker 读不到 Orca 的界面语言。加 `"lang":"en"` 输出英文。
 
 `orca plugin shot` 和 `orca plugin open` 会把右侧栏切到这个面板。

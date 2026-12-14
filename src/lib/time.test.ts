@@ -36,4 +36,7 @@ test('durations', () => {
   assert.equal(formatDuration(251_401), '4分11秒')
   assert.equal(formatDuration(3_725_000), '1时02分')
   assert.equal(formatDuration(-5), '0秒')
+  assert.equal(formatDuration(38_400, 'en'), '38s')
+  assert.equal(formatDuration(251_401, 'en'), '4m 11s')
+  assert.equal(formatDuration(3_725_000, 'en'), '1h 02m')
 })

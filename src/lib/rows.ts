@@ -1,19 +1,17 @@
 // Turns a Run snapshot into the lanes and rows of the graph.
 // Lane 0 is the coordinator; every task that was dispatched gets one lane. Rows are ordered by
 // time, never scaled by duration.
-import { describeError } from './errors'
+import { errorText, stepText, TEXT, type Ending, type Lang, type Verb } from './i18n'
 import {
   dispatchStatus,
   isDispatchSettled,
   isTaskLive,
-  STATUS_TEXT,
   type DispatchInfo,
   type NodeStatus,
   type RunSnapshot,
   type StepsResult,
   type TaskInfo
 } from './model'
-import type { StepLabel } from './steps'
 import { formatDuration } from './time'
 
 export const COORDINATOR = 'coordinator'
@@ -126,54 +124,33 @@ function laneOfDispatch(dispatch: DispatchInfo, byId: Map<string, DispatchInfo>)
   return current.taskId
 }
 
-/** How a round starts. It is part of a row key, so it is never a translated word. */
-type Verb = 'dispatch' | 'follow' | 'retry'
-const VERB_TEXT: Record<Verb, string> = { dispatch: '派发', follow: '跟进', retry: '重试' }
+// Keys of rows hold ids, times and kinds only. The stored view keeps them, so they must be the
+// same in every language.
 
-const STEP_TEXT: Record<Exclude<StepLabel['key'], 'read' | 'readFiles' | 'commands' | 'raw'>, string> = {
-  task: '收到任务说明',
-  message: '收到消息',
-  report: '发送 worker_done 报告',
-  ask: '向协调者提问',
-  reply: '写回复',
-  think: '思考',
-  readSaved: '读上一条命令的完整输出'
+/** A settled round is done, cancelled or failed. The word is part of a row key, never a shown text. */
+function endingOf(status: NodeStatus): Ending {
+  return status === 'done' || status === 'cancelled' ? status : 'failed'
 }
 
-export function stepText(label: StepLabel): string {
-  if (label.key === 'raw') return label.text
-  if (label.key === 'read') return `读 ${label.file}`
-  if (label.key === 'readFiles') return `读 ${label.count} 个文件`
-  if (label.key === 'commands') return `${label.first}… 等 ${label.count} 条命令`
-  return STEP_TEXT[label.key]
-}
-
-function joinTags(tags: string[]): string {
-  return tags.join('、')
-}
-
-function endLabel(status: NodeStatus, tags: string): string {
-  if (status === 'done') return `收到 ${tags} 的报告`
-  if (status === 'cancelled') return `${tags} 已停止`
-  return `${tags} 失败`
-}
-
-function roundMeta(dispatch: DispatchInfo, status: NodeStatus, now: number): string {
+function roundMeta(dispatch: DispatchInfo, status: NodeStatus, now: number, lang: Lang): string {
   const start = dispatch.dispatchedAt
+  const shown = TEXT[lang].status[status]
   if (isDispatchSettled(dispatch)) {
-    const took = start !== null && dispatch.completedAt !== null ? formatDuration(dispatch.completedAt - start) : ''
-    return status === 'done' ? took : [STATUS_TEXT[status], took].filter(Boolean).join(' ')
+    const took = start !== null && dispatch.completedAt !== null ? formatDuration(dispatch.completedAt - start, lang) : ''
+    return status === 'done' ? took : [shown, took].filter(Boolean).join(' ')
   }
-  const elapsed = start !== null ? formatDuration(now - start) : ''
-  return [STATUS_TEXT[status], elapsed].filter(Boolean).join(' ')
+  const elapsed = start !== null ? formatDuration(now - start, lang) : ''
+  return [shown, elapsed].filter(Boolean).join(' ')
 }
 
 export function buildGraph(
   snapshot: RunSnapshot,
   steps: Record<string, StepsState>,
   view: ViewOptions,
-  now: number = snapshot.fetchedAt
+  now: number = snapshot.fetchedAt,
+  lang: Lang = 'zh'
 ): Graph {
+  const text = TEXT[lang]
   const tasks = new Map<string, TaskInfo>(snapshot.tasks.map((task) => [task.id, task]))
   const dispatchById = new Map<string, DispatchInfo>(snapshot.dispatches.map((dispatch) => [dispatch.id, dispatch]))
   const startOf = (dispatch: DispatchInfo): number => dispatch.dispatchedAt ?? snapshot.run.createdAt ?? 0
@@ -229,9 +206,9 @@ export function buildGraph(
     lane: COORDINATOR,
     kind: 'start',
     status: 'done',
-    label: '创建 Run',
+    label: text.runCreated,
     open: isOpen('start'),
-    detail: { note: `${snapshot.run.objective}（${snapshot.run.id}）` }
+    detail: { note: `${snapshot.run.objective}${text.paren(snapshot.run.id)}` }
   })
 
   // Coordinator events: dispatches and returns in the same second share one row.
@@ -260,8 +237,7 @@ export function buildGraph(
     fork.items.push({ lane, dispatch })
     groups.set(forkKey, fork)
     if (end !== null) {
-      // Why: a settled round is done, cancelled or failed, and each of them has its own row.
-      const mergeKey = `m:${Math.floor(end / 1000)}:${status}`
+      const mergeKey = `m:${Math.floor(end / 1000)}:${endingOf(status)}`
       const merge = groups.get(mergeKey) ?? { ts: end, kind: 'merge', verb, status, items: [] }
       // Why: the row must come after the last step of every worker it merges.
       merge.ts = Math.max(merge.ts, end)
@@ -273,10 +249,10 @@ export function buildGraph(
     const showSteps = view.detail || expanded.has(dispatch.id)
     const roundKey = `r:${dispatch.id}`
     const notes = [
-      dispatch.agent ? `agent：${dispatch.agent}` : '',
-      `状态：${STATUS_TEXT[status]}`,
-      dispatch.progressNote ? `进度：${dispatch.progressNote}` : '',
-      dispatch.failure && status !== 'done' ? `原因：${dispatch.failure}` : ''
+      dispatch.agent ? text.noteAgent(dispatch.agent) : '',
+      text.noteStatus(text.status[status]),
+      dispatch.progressNote ? text.noteProgress(dispatch.progressNote) : '',
+      dispatch.failure && status !== 'done' ? text.noteReason(dispatch.failure) : ''
     ].filter(Boolean)
     push({
       key: roundKey,
@@ -284,8 +260,8 @@ export function buildGraph(
       lane,
       kind: 'round',
       status,
-      label: `${verb === 'dispatch' ? '' : `${VERB_TEXT[verb]}：`}${task?.name ?? dispatch.taskId}`,
-      meta: roundMeta(dispatch, status, now),
+      label: text.roundTitle[verb](task?.name ?? dispatch.taskId),
+      meta: roundMeta(dispatch, status, now, lang),
       dispatchId: dispatch.id,
       expanded: showSteps,
       open: isOpen(roundKey),
@@ -298,18 +274,18 @@ export function buildGraph(
     const gap = (label: string): void =>
       push({ key: `g:${dispatch.id}`, ts: start + 1, lane, kind: 'gap', status: 'idle', label, dispatchId: dispatch.id })
     if (!state) {
-      gap('正在读取步骤…')
+      gap(text.stepsLoading)
       continue
     }
     if ('error' in state) {
-      gap(`读取步骤失败：${describeError(state.error)}`)
+      gap(text.stepsFailed(errorText(lang, state.error)))
       continue
     }
     if (state.source === 'terminal') {
-      gap('这个 worker 没有结构化记录，只能显示到轮')
+      gap(text.stepsTerminal)
       continue
     }
-    if (state.truncated) gap('更早的步骤没有取到（只能读到最近 50 条记录）')
+    if (state.truncated) gap(text.stepsTruncated)
     // Why: a step after the report would cross the merge curve, so it is left out.
     const shown = state.steps.filter((step) => end === null || step.ts < end)
     shown.forEach((step, index) => {
@@ -321,15 +297,15 @@ export function buildGraph(
         lane,
         kind: 'step',
         status: !settled && last ? status : 'done',
-        label: stepText(step.label),
+        label: stepText(lang, step.label),
         mono: step.mono,
         // Why: a single call is the label itself; the count only helps when there are several.
-        meta: step.toolCount > 1 ? `${step.toolCount} 次调用` : undefined,
+        meta: step.toolCount > 1 ? text.calls(step.toolCount) : undefined,
         dispatchId: dispatch.id,
         open: isOpen(key),
         detail: {
           note: step.think || step.text || undefined,
-          lines: step.tools.map((tool) => ({ name: tool.name, arg: tool.saved ? '（上一条命令的完整输出）' : tool.arg, failed: tool.failed })),
+          lines: step.tools.map((tool) => ({ name: tool.name, arg: tool.saved ? text.savedOutput : tool.arg, failed: tool.failed })),
           more: Math.max(0, step.toolCount - step.tools.length)
         }
       })
@@ -338,12 +314,12 @@ export function buildGraph(
 
   for (const [key, group] of groups) {
     const lanes = [...new Set(group.items.map((item) => item.lane))].sort((a, b) => laneIndex.get(a)! - laneIndex.get(b)!)
-    const names = joinTags(lanes.map(tagOf))
+    const names = text.list(lanes.map(tagOf))
     const items = [...group.items].sort((a, b) => laneIndex.get(a.lane)! - laneIndex.get(b.lane)!)
     const lines: DetailLine[] = items.map(({ lane, dispatch }) => {
       const task = tasks.get(dispatch.taskId)
-      if (group.kind === 'merge') return { name: tagOf(lane), arg: dispatch.reportSubject ?? dispatch.failure ?? STATUS_TEXT[group.status] }
-      const deps = task?.deps.length ? `（依赖 ${joinTags(task.deps.map(tagOfTask))}）` : ''
+      if (group.kind === 'merge') return { name: tagOf(lane), arg: dispatch.reportSubject ?? dispatch.failure ?? text.status[group.status] }
+      const deps = task?.deps.length ? text.paren(text.needs(text.list(task.deps.map(tagOfTask)))) : ''
       return { name: tagOf(lane), arg: `${task?.name ?? dispatch.taskId}${deps}` }
     })
     push({
@@ -352,7 +328,7 @@ export function buildGraph(
       lane: COORDINATOR,
       kind: group.kind,
       status: group.status,
-      label: group.kind === 'dispatch' ? `${VERB_TEXT[group.verb]} ${names}` : endLabel(group.status, names),
+      label: group.kind === 'dispatch' ? text.started[group.verb](names) : text.ended[endingOf(group.status)](names),
       workers: lanes,
       open: isOpen(key),
       detail: { lines }
@@ -370,7 +346,7 @@ export function buildGraph(
       lane: COORDINATOR,
       kind: 'wait',
       status: 'waiting',
-      label: `等待 ${joinTags(waiting.map(tagOf))} 的报告`
+      label: text.waitingFor(text.list(waiting.map(tagOf)))
     })
   }
 
@@ -384,8 +360,8 @@ export function buildGraph(
 
   const coordinator: Lane = {
     id: COORDINATOR,
-    name: '协调者',
-    short: '协调者',
+    name: text.coordinator,
+    short: text.coordinator,
     tag: '',
     color: COORDINATOR_COLOR,
     hidden: false,

@@ -1,6 +1,6 @@
 // How a failure crosses from the worker to the panel. Orca passes an error as a code and a
 // message, and turns every code it does not know into `action_failed`. So the message names what
-// went wrong with a token, and the panel writes the sentence in its own language.
+// went wrong with a token, and the sentence is written in the panel's language (see ./i18n).
 
 export type ErrorToken =
   /** A request parameter is not a usable id. `subject` is the parameter's name. */
@@ -33,16 +33,4 @@ export function parseError(message: string): ParsedError | null {
   if (!match || !TOKENS.includes(match[1] as ErrorToken)) return null
   const subject = match[2] && match[2] !== '-' ? match[2] : ''
   return { token: match[1] as ErrorToken, subject, detail: (match[3] ?? '').trim() }
-}
-
-export function describeError(message: string): string {
-  const parsed = parseError(message)
-  if (!parsed) return message
-  const { token, subject, detail } = parsed
-  if (token === 'bad_param') return `参数无效：${subject}`
-  if (token === 'cli_missing') return '找不到 orca 命令行（PATH 和常见安装位置都没有）'
-  if (token === 'not_allowed') return `不允许的命令：${subject}`
-  if (token === 'cli_failed') return `orca ${subject} 失败：${detail}`
-  if (token === 'cli_no_json') return `orca ${subject} 失败：输出不是 JSON`
-  return `orca ${subject}：${detail}`
 }

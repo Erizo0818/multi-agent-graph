@@ -4,7 +4,7 @@
 // A running Run is followed through `agent.status.changed` events: each burst of events triggers
 // one read. Only the steps of an expanded, running worker are read on a timer. When events cannot
 // be had, or `view.live` says so, the panel polls instead.
-import { describeError } from './lib/errors'
+import { errorText, resolveLang, TEXT, type Lang } from './lib/i18n'
 import { layoutRows, type RowLayout } from './lib/layout'
 import {
   FOLLOW_UP_MAX,
@@ -22,7 +22,7 @@ import {
   withAgentHints,
   type AgentHints
 } from './lib/live'
-import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, STATUS_TEXT, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
+import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
 import { buildGraph, COORDINATOR, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
 import { normalizeView, toggled, VIEW_KEY, type LiveMode, type ViewState } from './lib/view'
@@ -96,6 +96,10 @@ dropOldCache()
 // ---- state -----------------------------------------------------------------------------
 
 let view: ViewState = normalizeView(cacheRead('view'))
+/** The language on screen. `syncLang` sets it before every draw: Orca's locale can come late. */
+let lang: Lang = 'zh'
+let text = TEXT[lang]
+let langKey = ''
 let runs: RunInfo[] = cacheRead<RunInfo[]>('runs') ?? []
 let runsLoaded = false
 let runsLoadedAt = 0
@@ -103,7 +107,7 @@ let snapshot: RunSnapshot | null = null
 let steps: Record<string, StepsState> = {}
 let graph: Graph | null = null
 /** The last failure, as the worker sent it. */
-let errorText: string | null = null
+let lastError: string | null = null
 let fails = 0
 let busy = 0
 let nextDelay: number | null = null
@@ -150,16 +154,18 @@ async function guarded(work: () => Promise<void>): Promise<void> {
   try {
     await work()
     fails = 0
-    errorText = null
+    lastError = null
   } catch (error) {
     fails += 1
-    errorText = error instanceof Error ? error.message : String(error)
-    log(`error ${errorText}`)
+    lastError = error instanceof Error ? error.message : String(error)
+    log(`error ${lastError}`)
   }
   schedule()
   watchSteps()
   watchClock()
-  renderGraph()
+  // Why: the first paint can come before Orca has told the page its language.
+  if (wantedLang() !== lang) render()
+  else renderGraph()
 }
 
 /** Sends a line to the worker, which writes it to `orca plugin logs`. Never waits for it. */
@@ -172,6 +178,26 @@ function log(text: string): void {
     logLines = []
     void orca.plugin.request('log', { lines }).catch(() => undefined)
   }, LOG_FLUSH_MS)
+}
+
+function wantedLang(): Lang {
+  return resolveLang(view.lang, orca.locale)
+}
+
+/** Takes the language from the view and Orca's locale, and rewrites the fixed texts when it changed. */
+function syncLang(): void {
+  const key = `${wantedLang()} locale=${orca.locale} wanted=${view.lang}`
+  if (key === langKey) return
+  langKey = key
+  lang = wantedLang()
+  text = TEXT[lang]
+  log(`lang ${key}`)
+  document.documentElement.lang = text.htmlLang
+  refreshButton.title = text.refresh
+  refreshButton.setAttribute('aria-label', text.refresh)
+  detailBox.parentElement!.title = text.detailTitle
+  drawnKey = ''
+  menuKey = ''
 }
 
 function liveMode(): LiveMode {
@@ -570,7 +596,7 @@ function drawCell(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, 
   const small = row.kind === 'step' || row.kind === 'gap'
   const node = svg('circle', { cx, cy: MID, r: small ? 3.5 : 5, class: `node s-${row.status}` })
   const title = svg('title', {})
-  title.textContent = STATUS_TEXT[row.status]
+  title.textContent = text.status[row.status]
   node.appendChild(title)
   canvas.appendChild(node)
   cell.appendChild(canvas)
@@ -590,7 +616,7 @@ function drawDetail(row: GraphRow): HTMLElement | null {
     item.appendChild(el('span', 'ar', line.arg))
     box.appendChild(item)
   }
-  if (detail.more) box.appendChild(el('div', 'more', `… 另有 ${detail.more} 次调用`))
+  if (detail.more) box.appendChild(el('div', 'more', text.moreCalls(detail.more)))
   return box
 }
 
@@ -635,14 +661,14 @@ function renderGraph(): void {
   const runId = currentRunId()
   if (!graph) {
     drawnKey = ''
-    const text = !runId
+    const message = !runId
       ? runsLoaded
-        ? '还没有编排 Run。开始一次编排后，这里会画出它的过程。'
-        : '正在读取 Run 列表…'
-      : errorText
-        ? `读取失败：${describeError(errorText)}`
-        : '正在读取这个 Run…'
-    graphRoot.replaceChildren(el('div', 'empty', text))
+        ? text.noRuns
+        : text.loadingRuns
+      : lastError
+        ? text.readFailed(errorText(lang, lastError))
+        : text.loadingRun
+    graphRoot.replaceChildren(el('div', 'empty', message))
     return
   }
   const lanes = graph.lanes.filter((lane) => !lane.hidden)
@@ -662,20 +688,24 @@ function renderGraph(): void {
   const gap = laneGap(lanes.length)
   const width = 18 + (lanes.length - 1) * gap
   const rows = graph.rows.map((row, index) => drawRow(row, layouts[index], lanes, gap, width))
-  if (graph.lanes.length === 1) rows.push(el('div', 'empty', '这个 Run 还没有派发任务。'))
+  if (graph.lanes.length === 1) rows.push(el('div', 'empty', text.noDispatch))
   graphRoot.replaceChildren(...rows)
 }
 
 function renderToolbar(): void {
   const runId = currentRunId()
   const run = runs.find((item) => item.id === runId) ?? snapshot?.run
-  runPick.firstElementChild!.textContent = run ? run.objective : runsLoaded ? '没有 Run' : '…'
-  runPick.title = run ? `${run.objective}（${run.id}）` : ''
+  runPick.firstElementChild!.textContent = run ? run.objective : runsLoaded ? text.noRun : '…'
+  runPick.title = run ? `${run.objective}${text.paren(run.id)}` : ''
   runPick.setAttribute('aria-expanded', String(view.menu === 'run'))
   const workers = graph?.lanes.filter((lane) => lane.id !== COORDINATOR) ?? []
   const shown = workers.filter((lane) => !lane.hidden)
   workersPick.firstElementChild!.textContent =
-    shown.length === workers.length ? '显示全部' : shown.length ? `${shown.map((lane) => lane.tag).join('、')}（${shown.length}/${workers.length}）` : `全部隐藏（0/${workers.length}）`
+    shown.length === workers.length
+      ? text.allShown
+      : shown.length
+        ? text.someShown(text.list(shown.map((lane) => lane.tag)), shown.length, workers.length)
+        : text.noneShown(workers.length)
   workersPick.setAttribute('aria-expanded', String(view.menu === 'workers'))
   detailBox.checked = view.detail
 }
@@ -718,8 +748,8 @@ function renderMenu(): void {
   // Why: a render that changes nothing in the menu leaves its buttons alone, for the same reason.
   const key = JSON.stringify(
     view.menu === 'run'
-      ? ['run', currentRunId(), runsLoaded, runs]
-      : ['workers', view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
+      ? ['run', lang, currentRunId(), runsLoaded, runs]
+      : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
   )
   if (key === menuKey) return
   menuKey = key
@@ -732,7 +762,7 @@ function renderMenu(): void {
       const item = menuItem({
         checked: run.id === selected,
         title: run.objective,
-        sub: [when, run.id, run.legacy ? '旧版，只读' : ''].filter(Boolean).join(' · '),
+        sub: [when, run.id, run.legacy ? text.legacy : ''].filter(Boolean).join(' · '),
         off: run.legacy
       })
       // Why: picking the newest Run keeps following newer ones; picking an older one pins it.
@@ -743,11 +773,11 @@ function renderMenu(): void {
       }
       items.push(item)
     }
-    if (!runs.length) items.push(el('div', 'empty', runsLoaded ? '没有 Run' : '正在读取…'))
+    if (!runs.length) items.push(el('div', 'empty', runsLoaded ? text.noRun : text.loading))
   } else {
     const workers = graph?.lanes.filter((lane) => lane.id !== COORDINATOR) ?? []
     const others = view.hidden.filter((id) => !workers.some((lane) => lane.id === id))
-    const all = menuItem({ checked: workers.every((lane) => !lane.hidden), title: '显示全部' })
+    const all = menuItem({ checked: workers.every((lane) => !lane.hidden), title: text.showAll })
     all.onclick = () => setView({ hidden: others })
     items.push(all, el('div', 'sep'))
     for (const lane of workers) {
@@ -758,56 +788,57 @@ function renderMenu(): void {
         status: STATUS_VAR[lane.status],
         off: lane.hidden
       })
-      item.title = `${lane.name}（${STATUS_TEXT[lane.status]}）`
+      item.title = `${lane.name}${text.paren(text.status[lane.status])}`
       item.onclick = () => setView({ hidden: toggled(view.hidden, lane.id) })
       items.push(item)
     }
-    if (!workers.length) items.push(el('div', 'empty', '这个 Run 还没有 worker'))
+    if (!workers.length) items.push(el('div', 'empty', text.noWorkers))
   }
   menu.replaceChildren(...items)
 }
 
 function footRightText(live: boolean): string {
-  if (liveMode() === 'events') return lastRefreshAt === null ? '事件触发' : `事件触发 · ${formatClock(lastRefreshAt)}`
+  if (liveMode() === 'events') return lastRefreshAt === null ? text.onEvents : `${text.onEvents} · ${formatClock(lastRefreshAt)}`
   if (nextDelay === null) return ''
   const seconds = Math.round(nextDelay / 1000)
-  if (errorText !== null) return `${seconds} 秒后重试`
-  return live ? `每 ${seconds} 秒刷新` : `继续观察 · 每 ${seconds} 秒`
+  if (lastError !== null) return text.retryIn(seconds)
+  return live ? text.refreshEvery(seconds) : text.watchEvery(seconds)
 }
 
 function renderFoot(): void {
   clearTimeout(footTimer)
   const summary = graph?.summary
-  let text = ''
+  const parts: string[] = []
   let color = 'var(--idle)'
   if (summary) {
     const live = summary.liveDispatches
     if (live > 0) {
       color = 'var(--run)'
-      text = `运行中 · ${live} 个 worker 在跑`
-      if (summary.startedAt !== null) text += ` · 已用时 ${formatDuration(Date.now() - summary.startedAt)}`
+      parts.push(text.footRunning(live))
+      if (summary.startedAt !== null) parts.push(text.footElapsed(formatDuration(Date.now() - summary.startedAt, lang)))
     } else if (summary.rounds === 0) {
-      text = `${summary.tasks} 个任务 · 还没有派发`
+      parts.push(text.footNotDispatched(summary.tasks))
     } else {
       // Why: Orca keeps no "ended" state for a Run. Right after a round its coordinator may add another.
       const sinceEnd = summary.endedAt === null ? null : Date.now() - summary.endedAt
       const open = summary.liveTasks > 0 || (sinceEnd !== null && sinceEnd < POLL_GRACE_MS)
       if (!open) color = 'var(--done)'
-      text = `${open ? '没有 worker 在跑' : '已结束'} · ${summary.tasks} 个任务 · ${summary.rounds} 轮`
-      if (summary.startedAt !== null && summary.endedAt !== null) text += ` · 用时 ${formatDuration(summary.endedAt - summary.startedAt)}`
-      if (summary.liveTasks > 0) text += ` · ${summary.liveTasks} 个任务未完成`
+      parts.push(open ? text.footIdle(summary.tasks, summary.rounds) : text.footEnded(summary.tasks, summary.rounds))
+      if (summary.startedAt !== null && summary.endedAt !== null) parts.push(text.footTook(formatDuration(summary.endedAt - summary.startedAt, lang)))
+      if (summary.liveTasks > 0) parts.push(text.footTasksOpen(summary.liveTasks))
       if (summary.liveTasks === 0 && open && sinceEnd !== null) footTimer = setTimeout(renderFoot, POLL_GRACE_MS - sinceEnd + 100)
     }
   }
   footDot.style.background = color
-  footText.classList.toggle('err', errorText !== null)
-  footText.textContent = errorText !== null ? `读取失败：${describeError(errorText)}` : text
+  footText.classList.toggle('err', lastError !== null)
+  footText.textContent = lastError !== null ? text.readFailed(errorText(lang, lastError)) : parts.join(' · ')
   footText.title = footText.textContent
   footRight.textContent = footRightText((summary?.liveDispatches ?? 0) > 0)
 }
 
 function render(): void {
-  const build = (): Graph | null => (snapshot ? buildGraph(withAgentHints(snapshot, hints), steps, view, Date.now()) : null)
+  syncLang()
+  const build = (): Graph | null => (snapshot ? buildGraph(withAgentHints(snapshot, hints), steps, view, Date.now(), lang) : null)
   graph = build()
   if (graph) {
     let hydrated = false

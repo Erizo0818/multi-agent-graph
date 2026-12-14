@@ -112,16 +112,6 @@ export function dispatchStatus(dispatch: DispatchInfo): NodeStatus {
   return 'running'
 }
 
-export const STATUS_TEXT: Record<NodeStatus, string> = {
-  running: '运行中',
-  done: '完成',
-  failed: '失败',
-  blocked: '阻塞',
-  waiting: '等待',
-  cancelled: '已取消',
-  idle: '空闲'
-}
-
 /** How the panel should keep watching a Run. */
 export type Liveness = {
   /** A dispatch is still unsettled: workers are running. */

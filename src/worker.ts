@@ -7,6 +7,7 @@ import { DEFAULT_VIEW, normalizeView, VIEW_KEY, type ViewState } from './lib/vie
 import { cliBinary, cliStats, orcaVersion } from './orca-cli'
 import { dispatchStatus } from './lib/model'
 import { errorMessage } from './lib/errors'
+import { TEXT, type Lang } from './lib/i18n'
 import { isCliId } from './lib/normalize'
 import type { PeekedRun } from './protocol'
 import { listRuns, loadSnapshot, loadSnapshotIfChanged, loadSteps, peekSnapshot } from './run-store'
@@ -124,16 +125,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Why: looking at the rows must not count as a poll of a Run the panel is polling.
     const snapshot = peekSnapshot(runId) ?? (await loadSnapshot(runId, 'load'))
     const view = { ...DEFAULT_VIEW, hidden: input?.hidden ?? [], expanded: input?.expanded ?? [], detail: input?.detail === true }
+    const lang: Lang = input?.lang === 'en' ? 'en' : 'zh'
+    const text = TEXT[lang]
     const wanted = buildGraph(snapshot, {}, view).wantedSteps
     const steps: Record<string, StepsState> = {}
     for (const dispatchId of wanted) {
       const root = snapshot.dispatches.find((dispatch) => dispatch.id === dispatchId)?.root ?? null
       steps[dispatchId] = await loadSteps(dispatchId, root, false).catch((error: Error) => ({ error: error.message }))
     }
-    const graph = buildGraph(snapshot, steps, view)
-    const tagOf = new Map(graph.lanes.map((lane) => [lane.id, lane.tag || '协调者']))
+    const graph = buildGraph(snapshot, steps, view, snapshot.fetchedAt, lang)
+    const tagOf = new Map(graph.lanes.map((lane) => [lane.id, lane.tag || text.coordinator]))
     return {
-      lanes: graph.lanes.map((lane) => `${lane.tag || '协调者'}${lane.hidden ? '（隐藏）' : ''} ${lane.name} [${lane.status}]`),
+      lanes: graph.lanes.map((lane) => `${lane.tag || text.coordinator}${lane.hidden ? text.paren(text.hidden) : ''} ${lane.name} [${lane.status}]`),
       rows: graph.rows.map((row) => ({
         time: row.kind === 'wait' ? '' : formatClock(row.ts),
         utc: row.kind === 'wait' ? '' : toIso(row.ts),

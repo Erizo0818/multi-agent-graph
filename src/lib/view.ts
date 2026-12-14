@@ -1,5 +1,6 @@
 // What the panel remembers between loads. The page closes whenever the panel is hidden, so this
 // lives in the plugin's storage.
+import type { LangChoice } from './i18n'
 
 export type ViewState = {
   /** The selected Run; null selects the newest one. */
@@ -22,6 +23,8 @@ export type ViewState = {
    * of every agent in Orca, also of those that are not part of an orchestration.
    */
   debug: boolean
+  /** The panel's language. `auto` follows Orca's UI language: Chinese for `zh…`, else English. */
+  lang: LangChoice
   /** When this view was written; the newer of two copies wins. */
   rev: number
 }
@@ -40,6 +43,7 @@ export const DEFAULT_VIEW: ViewState = {
   menu: null,
   live: 'events',
   debug: false,
+  lang: 'auto',
   rev: 0
 }
 
@@ -60,6 +64,7 @@ export function normalizeView(value: unknown): ViewState {
     menu: raw.menu === 'run' || raw.menu === 'workers' ? raw.menu : null,
     live: raw.live === 'poll' ? 'poll' : 'events',
     debug: raw.debug === true,
+    lang: raw.lang === 'zh' || raw.lang === 'en' ? raw.lang : 'auto',
     rev: typeof raw.rev === 'number' && raw.rev > 0 ? raw.rev : 0
   }
 }

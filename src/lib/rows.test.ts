@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { layoutRows } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
-import { buildGraph, COORDINATOR, laneTags, shortName, stepText, type ViewOptions } from './rows'
+import { buildGraph, COORDINATOR, laneTags, shortName, type ViewOptions } from './rows'
 import type { Step, StepLabel } from './steps'
 
 const T0 = Date.UTC(2026, 11, 13, 20, 43, 39)
@@ -242,16 +242,71 @@ test('row keys hold ids, times and kinds, never a word that is shown', () => {
 })
 
 test('step labels and the saved output mark become text where the row is built', () => {
-  assert.equal(stepText({ key: 'task' }), '收到任务说明')
-  assert.equal(stepText({ key: 'read', file: 'AGENTS.md' }), '读 AGENTS.md')
-  assert.equal(stepText({ key: 'readFiles', count: 3 }), '读 3 个文件')
-  assert.equal(stepText({ key: 'commands', first: 'rg -n foo docs/', count: 2 }), 'rg -n foo docs/… 等 2 条命令')
-  assert.equal(stepText({ key: 'raw', text: 'ls -la' }), 'ls -la')
   const saved: Step = { ...step(at(60), { key: 'readSaved' }), tools: [{ name: 'read_file', arg: '', failed: false, saved: true }] }
   const snapshot = snapshotOf([task('tA', '审查 A')], [dispatch('cA', 'tA', at(35), at(90))])
   const row = buildGraph(snapshot, { cA: stepsOf('cA', [saved]) }, { ...VIEW, expanded: ['cA'] }).rows.find((item) => item.kind === 'step')
   assert.equal(row?.label, '读上一条命令的完整输出')
   assert.deepEqual(row?.detail?.lines, [{ name: 'read_file', arg: '（上一条命令的完整输出）', failed: false }])
+  const english = buildGraph(snapshot, { cA: stepsOf('cA', [saved]) }, { ...VIEW, expanded: ['cA'] }, at(700), 'en').rows.find((item) => item.kind === 'step')
+  assert.equal(english?.label, "Read the last command's full output")
+  assert.deepEqual(english?.detail?.lines, [{ name: 'read_file', arg: '(full output of the last command)', failed: false }])
+})
+
+test('the same Run in English: same rows, keys, lanes and colors, other words', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A：src/api/'), task('tB', '审查 B：src/ui/', [], 'dispatched'), task('tD', '复核 D', ['tA', 'tB']), task('tF', '再检查一下第 3 条')],
+    [
+      dispatch('c5', 'tB', at(400), null),
+      dispatch('c4', 'tB', at(35), at(90), { status: 'failed', workerState: 'stopped', failure: 'stopped' }),
+      dispatch('c3', 'tF', at(300), at(360), { followUpOf: 'c2' }),
+      dispatch('c2', 'tA', at(101), at(200), { retryOf: 'c1' }),
+      dispatch('c1', 'tA', at(35), at(100), { status: 'failed', workerState: 'failed', failure: 'crashed', reportSubject: null })
+    ]
+  )
+  const steps = { c2: stepsOf('c2', [step(at(120), { key: 'readFiles', count: 2 }, 2), step(at(130), 'ls -la')], true) }
+  const view = { ...VIEW, expanded: ['c2', 'c5'] }
+  const zh = buildGraph(snapshot, steps, view, at(465), 'zh')
+  const en = buildGraph(snapshot, steps, view, at(465), 'en')
+  assert.deepEqual(en.rows.map((row) => row.key), zh.rows.map((row) => row.key))
+  assert.deepEqual(en.lanes.map((lane) => [lane.id, lane.tag, lane.color]), zh.lanes.map((lane) => [lane.id, lane.tag, lane.color]))
+  assert.deepEqual(
+    en.rows.map((row) => [row.label, row.meta ?? '']),
+    [
+      ['Run created', ''],
+      ['Dispatch A, B', ''],
+      ['审查 A：src/api/', 'Failed 1m 05s'],
+      ['审查 B：src/ui/', 'Cancelled 55s'],
+      ['B stopped', ''],
+      ['A failed', ''],
+      ['Retry A', ''],
+      ['Retry: 审查 A：src/api/', '1m 39s'],
+      ['Earlier steps are not available (only the last 50 records can be read)', ''],
+      ['Read 2 files', '2 calls'],
+      ['ls -la', ''],
+      ['Report from A', ''],
+      ['Follow up A', ''],
+      ['Follow-up: 再检查一下第 3 条', '1m 00s'],
+      ['Report from A', ''],
+      ['Dispatch B', ''],
+      ['审查 B：src/ui/', 'Running 1m 05s'],
+      ['Loading steps…', ''],
+      ['Waiting for B', '']
+    ]
+  )
+  assert.equal(en.lanes[0].name, 'Coordinator')
+  assert.equal(en.rows[0].detail?.note, 'Review (run_1)')
+  assert.equal(en.rows[7].detail?.note, 'agent: antigravity · Status: Done')
+  assert.equal(zh.rows[7].detail?.note, 'agent：antigravity · 状态：完成')
+  assert.equal(zh.rows[16].meta, '运行中 1分05秒')
+})
+
+test('a task that waits for others names them in the language of the panel', () => {
+  const lines = (lang: 'zh' | 'en'): string[] =>
+    buildGraph(reviewRun(), {}, VIEW, at(700), lang)
+      .rows.filter((row) => row.kind === 'dispatch')
+      .flatMap((row) => row.detail?.lines?.map((line) => line.arg) ?? [])
+  assert.equal(lines('zh').at(-1), '复核 D：复核改动（依赖 A、B、C）')
+  assert.equal(lines('en').at(-1), '复核 D：复核改动 (needs A, B, C)')
 })
 
 test('a stopped worker is cancelled, not failed', () => {

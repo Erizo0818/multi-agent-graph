@@ -3,6 +3,7 @@
 //   "2026-12-13T20:48:25.401Z"
 //   "2026-12-13T20:43:39Z"
 // `new Date("2026-12-13 20:44:14")` reads the first form as local time, so parse by hand.
+import { TEXT, type Lang } from './i18n'
 
 const PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/
@@ -58,13 +59,14 @@ export function formatDayTime(ms: number, offsetMinutes?: number): string {
   return `${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`
 }
 
-/** "38秒", "4分11秒", "1时02分". */
-export function formatDuration(ms: number): string {
+/** "38秒", "4分11秒", "1时02分"; in English "38s", "4m 11s", "1h 02m". */
+export function formatDuration(ms: number, lang: Lang = 'zh'): string {
+  const text = TEXT[lang]
   const total = Math.max(0, Math.round(ms / 1000))
-  if (total < 60) return `${total}秒`
+  if (total < 60) return text.seconds(total)
   const minutes = Math.floor(total / 60)
-  if (minutes < 60) return `${minutes}分${pad(total % 60)}秒`
-  return `${Math.floor(minutes / 60)}时${pad(minutes % 60)}分`
+  if (minutes < 60) return text.minutes(minutes, pad(total % 60))
+  return text.hours(Math.floor(minutes / 60), pad(minutes % 60))
 }
 
 export function toIso(ms: number): string {

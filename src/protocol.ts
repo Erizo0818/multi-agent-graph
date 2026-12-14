@@ -1,4 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
+import type { Lang } from './lib/i18n'
 import type { RunInfo, RunSnapshot, StepsResult } from './lib/model'
 import type { ViewState } from './lib/view'
 import type { CliStats } from './orca-cli'
@@ -54,9 +55,12 @@ declare module 'orca' {
     'view.get': { output: ViewState }
     /** Merges the given fields into the stored view; an open panel redraws. */
     'view.set': { input: Partial<ViewState>; output: ViewState }
-    /** The rows the panel would draw for a Run, as text. */
+    /**
+     * The rows the panel would draw for a Run, as text, oldest first (the panel draws the newest
+     * at the top). `lang` is `zh` when left out: the worker cannot see Orca's UI language.
+     */
     'run.rows': {
-      input: { runId: string; hidden?: string[]; expanded?: string[]; detail?: boolean }
+      input: { runId: string; hidden?: string[]; expanded?: string[]; detail?: boolean; lang?: Lang }
       output: { lanes: string[]; rows: RowDump[] }
     }
   }
