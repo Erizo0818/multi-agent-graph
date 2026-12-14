@@ -123,6 +123,10 @@ function laneOfDispatch(dispatch: DispatchInfo, byId: Map<string, DispatchInfo>)
   return current.taskId
 }
 
+/** How a round starts. It is part of a row key, so it is never a translated word. */
+type Verb = 'dispatch' | 'follow' | 'retry'
+const VERB_TEXT: Record<Verb, string> = { dispatch: '派发', follow: '跟进', retry: '重试' }
+
 function joinTags(tags: string[]): string {
   return tags.join('、')
 }
@@ -210,7 +214,7 @@ export function buildGraph(
   })
 
   // Coordinator events: dispatches and returns in the same second share one row.
-  type Group = { ts: number; kind: 'dispatch' | 'merge'; verb: string; status: NodeStatus; items: { lane: string; dispatch: DispatchInfo }[] }
+  type Group = { ts: number; kind: 'dispatch' | 'merge'; verb: Verb; status: NodeStatus; items: { lane: string; dispatch: DispatchInfo }[] }
   const groups = new Map<string, Group>()
   const wantedSteps: string[] = []
   const runningLanes: string[] = []
@@ -229,15 +233,15 @@ export function buildGraph(
     if (!settled && !runningLanes.includes(lane)) runningLanes.push(lane)
     if (hidden.has(lane)) continue
 
-    const verb = dispatch.followUpOf ? '跟进' : dispatch.retryOf ? '重试' : '派发'
+    const verb: Verb = dispatch.followUpOf ? 'follow' : dispatch.retryOf ? 'retry' : 'dispatch'
     const forkKey = `d:${Math.floor(start / 1000)}:${verb}`
     const fork = groups.get(forkKey) ?? { ts: start, kind: 'dispatch', verb, status: 'done', items: [] }
     fork.items.push({ lane, dispatch })
     groups.set(forkKey, fork)
     if (end !== null) {
-      const text = endLabel(status, '')
-      const mergeKey = `m:${Math.floor(end / 1000)}:${text}`
-      const merge = groups.get(mergeKey) ?? { ts: end, kind: 'merge', verb: text, status, items: [] }
+      // Why: a settled round is done, cancelled or failed, and each of them has its own row.
+      const mergeKey = `m:${Math.floor(end / 1000)}:${status}`
+      const merge = groups.get(mergeKey) ?? { ts: end, kind: 'merge', verb, status, items: [] }
       // Why: the row must come after the last step of every worker it merges.
       merge.ts = Math.max(merge.ts, end)
       merge.items.push({ lane, dispatch })
@@ -259,7 +263,7 @@ export function buildGraph(
       lane,
       kind: 'round',
       status,
-      label: `${verb === '派发' ? '' : `${verb}：`}${task?.name ?? dispatch.taskId}`,
+      label: `${verb === 'dispatch' ? '' : `${VERB_TEXT[verb]}：`}${task?.name ?? dispatch.taskId}`,
       meta: roundMeta(dispatch, status, now),
       dispatchId: dispatch.id,
       expanded: showSteps,
@@ -327,7 +331,7 @@ export function buildGraph(
       lane: COORDINATOR,
       kind: group.kind,
       status: group.status,
-      label: group.kind === 'dispatch' ? `${group.verb} ${names}` : endLabel(group.status, names),
+      label: group.kind === 'dispatch' ? `${VERB_TEXT[group.verb]} ${names}` : endLabel(group.status, names),
       workers: lanes,
       open: isOpen(key),
       detail: { lines }

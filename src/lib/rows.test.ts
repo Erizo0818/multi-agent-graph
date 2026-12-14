@@ -208,6 +208,39 @@ test('a retry stays in its lane; a follow-up task joins the lane of the worker i
   assert.deepEqual(segments, ['-', 'fork', 'through', 'merge', 'fork', 'through', 'merge', 'fork', 'through', 'merge'])
 })
 
+test('row keys hold ids, times and kinds, never a word that is shown', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A'), task('tB', '审查 B'), task('tF', '再检查一下第 3 条')],
+    [
+      dispatch('c4', 'tB', at(35), at(90), { status: 'failed', workerState: 'stopped', failure: 'stopped' }),
+      dispatch('c3', 'tF', at(300), at(360), { followUpOf: 'c2' }),
+      dispatch('c2', 'tA', at(100), at(200), { retryOf: 'c1' }),
+      dispatch('c1', 'tA', at(35), at(100, 500), { status: 'failed', workerState: 'failed', failure: 'crashed', reportSubject: null })
+    ]
+  )
+  const steps = { c2: stepsOf('c2', [step(at(120), '读 README.md')], true) }
+  const keys = buildGraph(snapshot, steps, { ...VIEW, expanded: ['c2'] }).rows.map((row) => row.key)
+  const second = (seconds: number): number => Math.floor(at(seconds) / 1000)
+  assert.deepEqual(keys, [
+    'start',
+    `d:${second(35)}:dispatch`,
+    'r:c1',
+    'r:c4',
+    `m:${second(90)}:cancelled`,
+    `m:${second(100)}:failed`,
+    // The retry starts in the second the first attempt failed; the kind keeps the two rows apart.
+    `d:${second(100)}:retry`,
+    'r:c2',
+    'g:c2',
+    `s:c2@${at(120)}`,
+    `m:${second(200)}:done`,
+    `d:${second(300)}:follow`,
+    'r:c3',
+    `m:${second(360)}:done`
+  ])
+  assert.ok(keys.every((key) => /^[\x21-\x7e]+$/.test(key)))
+})
+
 test('a stopped worker is cancelled, not failed', () => {
   const snapshot = snapshotOf([task('tA', '审查 A', [], 'blocked')], [dispatch('c1', 'tA', at(35), at(90), { status: 'failed', workerState: 'stopped', failure: 'stopped' })])
   const rows = buildGraph(snapshot, {}, VIEW).rows.map((row) => `${row.kind} ${row.status} ${row.label}`)
