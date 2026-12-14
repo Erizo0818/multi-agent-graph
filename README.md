@@ -122,6 +122,16 @@ Orca does not record a project for a Run. MAG uses the workspaces of its workers
 - A workspace id is `<project id>::<path>` for a worktree, and `folder:<id>` for a folder in a project group. MAG looks for the project in this order: the workspace id in Orca's workspace list; the project id before `::`; the path and the host. A folder in a project group counts as a project of its own, with the name of the folder.
 - Paths compare with `\` as `/` and without a trailing slash. A Windows drive path (`C:\…`) ignores case. The host is `local`, or the SSH connection for a remote workspace (`ssh:<name>`); a workspace on another host is a different place, also with the same path.
 
+### Workspaces in the Workers menu
+
+Each worker in the Workers menu shows, in grey after its task, the name of the workspace it runs in, for example `copy-review`. MAG does not filter by workspace.
+
+- The name is the one in Orca's workspace list. When the workspace is not in the list, the name is the last folder of the path in the workspace id (`<project id>::<path>`). A folder in a project group has no path in its id, so without the list it gets no name. A worker with no name shows only its task.
+- When a retry or follow-up of a worker ran in another workspace, the menu shows the workspace of the newest dispatch.
+- The tooltip of the item has the full path. For a remote worker, it also has the host.
+- When the menu is narrow, the workspace name is cut first, down to its first letter and an ellipsis, and only then the task.
+- The names come from data that MAG already reads: the `worker-list` rows of the Run and the workspace list of the project menu. They cost no command.
+
 ### Cost
 
 - MAG reads the workers of each Run once (1 `worker-list`, 3 Runs at a time) and keeps the place in the cache. Opening the panel again reads only Runs that are not in the cache.
@@ -146,7 +156,7 @@ The toolbar never scrolls sideways and its parts never overlap. When the panel i
 | 240 to 280 | The refresh button |
 | Less than 240 | The `detail` switch |
 
-Each tier also hides what the tiers above it hide. The Run menu always keeps its text. The tooltip of each menu has its full value. A menu that opens is at least 260 pixels wide and stays inside the panel.
+Each tier also hides what the tiers above it hide. The Run menu always keeps its text. The tooltip of each menu has its full value. A menu that opens is at least 260 pixels wide (the Workers menu 340 pixels, when the panel has room) and stays inside the panel.
 
 ### Rows
 
@@ -281,6 +291,7 @@ orca plugin dev request local.mag view.set --data '{"debug":false}'
 - It is not checked whether terminal workers send events, or whether those events match a dispatch. If they do not match, events still start reads; only the instant colour is missing.
 - The project filter is checked with the workspace ids of real `worker-list` rows (local worktrees and a folder in a project group), with tests, and on a test page with synthetic data. The reads of the workspace and project lists have not run yet on a real Orca with the access granted. Remote (`ssh:`) workspaces and Windows paths are checked only with tests.
 - A new Run with no worker yet is in every project. When its first worker starts in another project, the Run leaves the list at the next read of the Run, and the panel then shows the newest Run of the list.
+- A Run that the panel cached before workspace names were added shows no workspace names until the Run changes or you press the refresh button. MAG does not read such a Run again only for the names.
 - A Run is placed again only when it is the selected Run, or on the refresh button. A Run that is not selected and starts workers in another project shows up there after a refresh.
 - The running times change in place, and a menu is not built again when its content does not change. When the content of the graph really changes (a new round, a new step, a status change), the panel still builds the whole graph again once, and the keyboard focus is lost at that moment.
 
