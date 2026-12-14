@@ -13,8 +13,13 @@ export type ViewState = {
   open: string[]
   /** Expand everything. */
   detail: boolean
+  /**
+   * Whose Runs the Run menu lists: `current` follows the focused workspace's project, `all` lists
+   * every Run, and a project's key keeps that project until `current` is chosen again.
+   */
+  project: string
   /** The open toolbar menu. */
-  menu: 'run' | 'workers' | null
+  menu: 'run' | 'project' | 'workers' | null
   /** How a running Run is followed: agent status events, or polling when those do not arrive. */
   live: LiveMode
   /**
@@ -43,6 +48,7 @@ export const DEFAULT_VIEW: ViewState = {
   expanded: [],
   open: [],
   detail: false,
+  project: 'current',
   menu: null,
   live: 'events',
   debug: false,
@@ -50,6 +56,9 @@ export const DEFAULT_VIEW: ViewState = {
   dir: 'down',
   rev: 0
 }
+
+/** `current`, `all` or a project's key: Orca's ids are at most 1024 characters, with no control character. */
+const PROJECT_KEY = /^[^\u0000-\u001f\u007f]{1,1024}$/
 
 function strings(value: unknown, limit: number): string[] {
   if (!Array.isArray(value)) return []
@@ -64,7 +73,8 @@ export function normalizeView(value: unknown): ViewState {
     expanded: strings(raw.expanded, 100),
     open: strings(raw.open, 300),
     detail: raw.detail === true,
-    menu: raw.menu === 'run' || raw.menu === 'workers' ? raw.menu : null,
+    project: typeof raw.project === 'string' && PROJECT_KEY.test(raw.project) ? raw.project : 'current',
+    menu: raw.menu === 'run' || raw.menu === 'project' || raw.menu === 'workers' ? raw.menu : null,
     live: raw.live === 'poll' ? 'poll' : 'events',
     debug: raw.debug === true,
     lang: raw.lang === 'zh' || raw.lang === 'en' ? raw.lang : 'auto',
