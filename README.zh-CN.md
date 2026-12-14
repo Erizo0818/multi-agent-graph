@@ -26,8 +26,9 @@ MAG 是一个 Orca 插件。它在右侧栏用一张竖向的图显示一次编�
    - 在单独的 Node.js 进程里运行插件自己的代码，有你的用户账户在这台机器上的权限。
    - 在插件自己的存储文件夹里存数据。
    - 在 agent 状态变化时收到通知。
+   - 读你的项目和工作区，并在它们变化时收到通知（`workspace:read`）。
 
-   插件用这些权限只做三件事：执行只读的 `orca orchestration` 命令、记住面板的设置、跟着 agent 的状态刷新。它不联网，也不改编排的状态。
+   插件用这些权限只做四件事：执行只读的 `orca orchestration` 命令、记住面板的设置、跟着 agent 的状态刷新、找出每个 Run 属于哪个项目以及你正在用哪个项目。它不联网，也不改编排和工作区的状态。
 
 2. 确认可以信任后，带上指纹再执行一次：
 
@@ -61,9 +62,9 @@ orca plugin uninstall erizo0818.mag
 2. 面板显示最新的一次编排。还没有编排时，面板写「还没有编排 Run」。编排由 Orca 的协调者 agent 创建，比如让一个 agent 用 Orca 的 orchestration 技能把工作分给几个 worker。
 3. Run 在运行时，图会跟着更新，不用手动刷新。
 4. 点 worker 的节点看它的步骤，点一个步骤看工具调用。图上各部分的含义见下一节。
-5. 箭头按钮切换时间方向，Workers 下拉框选显示哪些 worker。面板的语言跟随 Orca 的界面语言。
+5. 项目下拉框显示你正在用的项目里的 Run（见「项目」）。箭头按钮切换时间方向，Workers 下拉框选显示哪些 worker。面板的语言跟随 Orca 的界面语言。
 
-下面「方向」和「语言」两节里的命令用的是 `orca plugin dev request local.mag`，它针对的是开发时加载的插件（见「开发」）。装好的插件用按钮切换方向，语言跟随 Orca。
+下面「方向」「项目」和「语言」三节里的命令用的是 `orca plugin dev request local.mag`，它针对的是开发时加载的插件（见「开发」）。装好的插件用按钮切换方向、用下拉框选项目，语言跟随 Orca。
 
 ## 图上有什么
 
@@ -76,7 +77,7 @@ orca plugin uninstall erizo0818.mag
 - 点 worker 的节点，展开成「步骤」。一步是一段思考加上它后面的工具调用。步骤画在这一轮的后面：时间向下时在它下面，最早的一步在上；时间向上时在它上面，最新的一步在上。
 - 面板打开时停在最新的一端，跟着最新的一行。时间向下时这一端是底部，向上时是顶部。滚开去看旧内容后，新增的行和步骤不会移动正在看的行。滚开后点一行，这一行留在原地，步骤从它展开。
 - 点一个步骤，看这一步的工具调用。`detail` 开关一次展开全部。
-- 顶部有两个下拉：Run（默认最新）和 Workers（多选，默认全部显示）。Run 右边有两个按钮：箭头按钮切换时间方向，另一个是刷新。
+- 顶部的工具栏是一行：Run 下拉框（默认最新）、项目下拉框（默认当前项目）、Workers 下拉框（多选，默认全部显示）、切换时间方向的箭头按钮、刷新按钮和 `detail` 开关。面板窄时收起哪些，见「窄面板」。
 - Run 在运行时，面板跟着 agent 的状态事件刷新。运行中的节点有脉冲，活动的线上有顺着时间方向流动的点。
 
 ## 方向
@@ -91,7 +92,63 @@ orca plugin dev request local.mag view.set --data '{"dir":"up"}'
 
 `dir` 取 `down`（默认）或 `up`。`down` 是最新的在底部，`up` 是最新的在顶部。别的值按 `down`。方向只改变画法：行的 key、泳道的顺序和颜色、`run.rows` 的输出都不变。
 
+## 项目
+
+项目下拉框在 Run 和 Workers 两个下拉框之间。它只列出一个项目里的 Run。
+
+- 默认是「当前项目」。它跟着 Orca 里聚焦的工作区：聚焦到另一个项目的工作区，Run 列表跟着变。没有聚焦的工作区，或者聚焦的工作区不属于任何项目时，显示全部项目。
+- 「全部项目」列出所有 Run。下面是有 Run 的项目，带 Run 的数量。远程项目还写出主机。
+- 选了「全部项目」或某个项目后，选择固定不变，聚焦变了也不变，直到再选「当前项目」。选择不是「当前项目」时，文件夹图标是蓝色。
+- 当前项目没有 Run 时，图上写明这一点，并有一个显示全部项目的按钮。
+- 选中的 Run 不在列表里时，显示列表里最新的 Run。
+
+也可以用命令选：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"project":"all"}'
+```
+
+`project` 取 `current`（默认）、`all` 或一个项目的 id。别的值按 `current`。
+
+### Run 属于哪个项目
+
+Orca 不给 Run 记录项目。MAG 用 Run 里 worker 的工作区来判断：`worker-list --full` 给出每个 worker 的工作区（`projection.workspace.id`）和主机（`projection.host`）。
+
+- worker 在哪个项目里跑过，Run 就属于哪个项目。所以 worker 分在两个项目里的 Run 两边都有。
+- 还没有 worker 的 Run 属于每个项目，因为还不知道它会在哪里跑。
+- worker 都不在已知项目里的 Run 只在「全部项目」里，菜单会写出这类 Run 的数量。旧版 Run 也只在「全部项目」里。
+- MAG 还没判断出项目的 Run 属于每个项目，这样加载时列表不会跳。
+- 选过的项目 Orca 已经不再列出时，显示当前项目。
+- 工作区 id 有两种：worktree 是 `<项目 id>::<路径>`，项目组里的文件夹是 `folder:<id>`。MAG 按这个顺序找项目：在 Orca 的工作区列表里找工作区 id；用 `::` 前面的项目 id；用路径加主机。项目组里的文件夹算一个单独的项目，名字是文件夹的名字。
+- 比较路径时 `\` 当作 `/`，去掉末尾的斜杠。Windows 的盘符路径（`C:\…`）不分大小写。主机是 `local`，远程工作区是它的 SSH 连接（`ssh:<名字>`）。路径相同但主机不同，算不同的地方。
+
+### 成本
+
+- 每个 Run 的 worker 只读一次（1 条 `worker-list`，每次最多 3 个 Run 同时读），结果存进缓存。再次打开面板时只读缓存里没有的 Run。
+- 选中的 Run 用本来就要做的那次读取，只在它有新的派发时重新判断。所以 Run 在运行时，筛选不增加命令。
+- 刷新按钮会重新判断还有工作没结束的 Run。
+- 聚焦变化时 Orca 发出 `workspace.changed`，常常连发几次。面板等最后一次过去 300 毫秒后，读一次聚焦的工作区。工作区和项目列表缓存 30 秒。这些读取直接问 Orca，不执行命令。
+
+没有 `workspace:read` 权限时，菜单里写明这一点，面板显示全部项目。
+
 ## 窄面板
+
+### 工具栏
+
+工具栏不会横向滚动，各部分也不会重叠。面板变窄时，先缩短下拉框，文字末尾用省略号。再按面板宽度收起一部分：
+
+| 面板宽度 | 工具栏收起什么 |
+| --- | --- |
+| 480 像素及以上 | 不收起 |
+| 440 到 480 | `detail` 这个词，开关保留 |
+| 380 到 440 | Workers 下拉框的文字，图标保留 |
+| 280 到 380 | 项目下拉框的文字，图标保留 |
+| 240 到 280 | 刷新按钮 |
+| 240 以下 | `detail` 开关 |
+
+每一档都包含上一档收起的内容。Run 下拉框始终保留文字。每个下拉框的悬停提示里有完整的值。打开的菜单至少 260 像素宽，并且不超出面板。
+
+### 行
 
 一行右边的文字是用时（或调用次数）和时钟。面板窄、泳道多时，行先省掉 agent 的 logo，再省掉这些文字，标题至少留 84 像素，约 6 个汉字加省略号。规则按行的文字宽度定。文字宽度是面板宽度减去左边的图，再减去 22 像素的边距：
 
@@ -125,12 +182,14 @@ orca plugin dev request local.mag view.set --data '{"lang":"zh"}'
 
 | 文件 | 作用 |
 | --- | --- |
-| `orca-plugin.json` | 清单。执行级别 `trusted-worker`，访问项是 `storage:own` 和 `agent:read`。 |
+| `orca-plugin.json` | 清单。执行级别 `trusted-worker`，访问项是 `storage:own`、`agent:read` 和 `workspace:read`。 |
 | `src/worker.ts` | worker。回答面板的请求。自己不开定时器。 |
 | `src/orca-cli.ts` | 调用 `orca orchestration … --json`。只允许只读命令。 |
 | `src/run-store.ts` | 读一个 Run 的任务和派发，缓存已结束的部分。 |
+| `src/project-store.ts` | 从 Orca 读聚焦的工作区、工作区列表和项目列表，判断 Run 属于哪些项目。 |
 | `src/protocol.ts` | 面板和 worker 之间的请求类型。 |
 | `src/lib/` | 纯函数：时间解析、切步骤、生成行、连线布局、画图方向、事件匹配和刷新规则。测试在同一目录。 |
+| `src/lib/projects.ts` | 判断 Run 属于哪些项目、筛选 Run 列表的规则。 |
 | `src/lib/i18n.ts` | 全部固定文字的中英文对照表。 |
 | `src/lib/agent-icons.ts` | agent 的 logo，从 Orca 复制。 |
 | `src/panel.html`、`src/panel.ts` | 面板。HTML 加 SVG，没有依赖，没有构建步骤。 |
@@ -142,6 +201,10 @@ orca plugin dev request local.mag view.set --data '{"lang":"zh"}'
 ## 数据来源
 
 worker 只调用这些只读命令：`run-list`、`run-show`、`task-list`、`dispatch-show`、`inbox`、`worker-read`、`worker-show`、`worker-list`。其他命令会被 `src/orca-cli.ts` 拒绝。插件不联网，不直接读 Orca 的数据库。
+
+项目下拉框还用到 Orca 插件接口里的三个只读调用：`workspace.readContext`（聚焦的工作区）、`workspace.list` 和 `project.list`。面板订阅 `workspace.changed` 事件。这些都需要 `workspace:read` 权限。MAG 不用 `workspace:write`，不改工作区和项目。
+
+清单没有在 `contributes.events` 里列出 `workspace.changed`。列在那里的事件由 Orca 发给插件的 worker，并为此启动 worker。面板打开时自己订阅这个事件，和 `agent.status.changed` 一样，所以面板关着时不收事件。
 
 agent、模型和 effort 来自 `worker-show --full` 的 `startOptions.launch.effective`，也就是 worker 实际运行时用的值。某个值在这里为空时用 `launch.requested`，即派发时要求的值。agent 在这之前先试 `startOptions.agent`。
 
@@ -216,6 +279,9 @@ orca plugin dev request local.mag view.set --data '{"debug":false}'
 - Orca 不记录 Run 是否结束。全部任务完成后 2 分钟内，页脚写「没有 worker 在跑」；之后才写「已结束」。
 - `blocked` 和 `waiting` 的节点颜色只用合成事件和测试验证过，真实运行里还没有出现过这两种状态。
 - 终端类型的 worker 是否触发事件、事件能否对上派发，没有验证过。对不上时事件仍然触发读取，只是没有即时的颜色提示。
+- 项目筛选验证过的部分：真实 `worker-list` 记录里的工作区 id（本地 worktree 和项目组里的文件夹）、测试、用合成数据的测试页。在真实 Orca 上授予权限后读取工作区和项目列表，还没有验证过。远程（`ssh:`）工作区和 Windows 路径只用测试验证过。
+- 还没有 worker 的新 Run 属于每个项目。它的第一个 worker 在另一个项目里启动后，下次读这个 Run 时它离开列表，面板改为显示列表里最新的 Run。
+- 只有选中的 Run 或者按刷新按钮时才会重新判断项目。没被选中的 Run 后来在另一个项目里启动了 worker，要刷新后才出现在那个项目里。
 - 运行时间的文字原地更新，菜单内容不变时不重建。图的内容真的变了（新的一轮、新的步骤、状态变化）时，整张图仍然重建一次，这一刻键盘焦点会丢。
 
 ## 开发

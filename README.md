@@ -26,8 +26,9 @@ MAG is an Orca plugin. It shows one orchestration (a Run) as a vertical graph in
    - Run its own code in a separate Node.js process, with the permissions of your user account on this machine.
    - Store data in its own storage folder.
    - Get a notice when the status of an agent changes.
+   - Read your projects and workspaces, and get a notice when they change (`workspace:read`).
 
-   The plugin uses this access for three things only: it runs read-only `orca orchestration` commands, it remembers the panel settings, and it refreshes when the status of an agent changes. It does not use the network, and it does not change the state of an orchestration.
+   The plugin uses this access for four things only: it runs read-only `orca orchestration` commands, it remembers the panel settings, it refreshes when the status of an agent changes, and it finds the project of each Run and the project that you work in. It does not use the network, and it does not change the state of an orchestration or of a workspace.
 
 2. When you trust the plugin, run the command again with the fingerprint:
 
@@ -61,9 +62,9 @@ A new version has different files. So on an update, Orca asks for approval again
 2. The panel shows the newest orchestration. When there is none yet, the panel says "No orchestration Run yet". An Orca coordinator agent makes an orchestration, for example when you ask an agent to use Orca's orchestration skill to split work across a few workers.
 3. While a Run is running, the graph updates by itself. You do not need to refresh it.
 4. Click the node of a worker to see its steps. Click a step to see its tool calls. The next section tells what each part of the graph means.
-5. The arrow button turns the time direction. The Workers menu selects the workers to show. The panel language follows the interface language of Orca.
+5. The project menu shows the Runs of the project that you work in (see "Projects"). The arrow button turns the time direction. The Workers menu selects the workers to show. The panel language follows the interface language of Orca.
 
-The commands in "Direction" and "Language" below use `orca plugin dev request local.mag`. These commands act on a plugin that is loaded for development (see "Development"). For an installed plugin, use the arrow button to turn the direction; the language follows Orca.
+The commands in "Direction", "Projects" and "Language" below use `orca plugin dev request local.mag`. These commands act on a plugin that is loaded for development (see "Development"). For an installed plugin, use the arrow button and the project menu; the language follows Orca.
 
 ## What the graph shows
 
@@ -76,7 +77,7 @@ The commands in "Direction" and "Language" below use `orca plugin dev request lo
 - Click the node of a worker to expand it into steps. A step is a stretch of thinking and the tool calls after it. The steps are on the later side of their round: below it when time runs down, with the oldest step first; above it when time runs up, with the newest step first.
 - When the panel opens, it stays at the newest end and follows the newest row. This end is the bottom when time runs down, and the top when time runs up. After you scroll away to read older rows, new rows and steps do not move the row that you read. If you click a row after you scroll away, that row stays in place and its steps expand from it.
 - Click a step to see its tool calls. The `detail` switch expands all of them at once.
-- At the top are two menus: Run (the newest by default) and Workers (more than one choice, all shown by default). To the right of Run are two buttons: the arrow button turns the time direction, and the other button refreshes.
+- The toolbar at the top is one row: the Run menu (the newest by default), the project menu (the current project by default), the Workers menu (more than one choice, all shown by default), the arrow button that turns the time direction, the refresh button, and the `detail` switch. "Narrow panel" tells what a narrow panel hides.
 - While a Run is running, the panel refreshes on agent status events. Running nodes pulse, and dots move along the active lines in the direction of time.
 
 ## Direction
@@ -91,7 +92,63 @@ orca plugin dev request local.mag view.set --data '{"dir":"up"}'
 
 `dir` is `down` (the default) or `up`. `down` puts the newest row at the bottom, and `up` puts it at the top. Other values count as `down`. The direction changes only the drawing: the row keys, the lane order and colours, and the output of `run.rows` stay the same.
 
+## Projects
+
+The project menu is between the Run menu and the Workers menu. It lists the Runs of one project.
+
+- "Current project" is the default. It follows the workspace that is focused in Orca: when you focus a workspace of another project, the Run list changes. When no workspace is focused, or the focused workspace is in no project, the panel shows all projects.
+- "All projects" lists every Run. Under it are the projects that have Runs, with the Run count. A remote project also shows its host.
+- A choice of "All projects" or of a project stays, also when the focus changes, until you choose "Current project" again. While the choice is not "Current project", the folder icon is blue.
+- When the current project has no Run, the graph says so, with a button that shows all projects.
+- When the selected Run is not in the list, the panel shows the newest Run of the list.
+
+You can also choose with a command:
+
+```sh
+orca plugin dev request local.mag view.set --data '{"project":"all"}'
+```
+
+`project` is `current` (the default), `all`, or the id of a project. Other values count as `current`.
+
+### Where a Run belongs
+
+Orca does not record a project for a Run. MAG uses the workspaces of its workers: `worker-list --full` gives each worker its workspace (`projection.workspace.id`) and its host (`projection.host`).
+
+- A Run is in each project that one of its workers ran in. So a Run with workers in two projects is in both.
+- A Run with no worker yet is in every project, because it is not known yet where it will run.
+- A Run whose workers are in no known project is only under "All projects". The menu counts these Runs. The legacy Run is also only under "All projects".
+- While MAG has not placed a Run yet, the Run is in every project, so the list does not jump while the places load.
+- When you chose a project that Orca no longer lists, the panel shows the current project.
+- A workspace id is `<project id>::<path>` for a worktree, and `folder:<id>` for a folder in a project group. MAG looks for the project in this order: the workspace id in Orca's workspace list; the project id before `::`; the path and the host. A folder in a project group counts as a project of its own, with the name of the folder.
+- Paths compare with `\` as `/` and without a trailing slash. A Windows drive path (`C:\…`) ignores case. The host is `local`, or the SSH connection for a remote workspace (`ssh:<name>`); a workspace on another host is a different place, also with the same path.
+
+### Cost
+
+- MAG reads the workers of each Run once (1 `worker-list`, 3 Runs at a time) and keeps the place in the cache. Opening the panel again reads only Runs that are not in the cache.
+- For the selected Run, MAG uses the read that it does anyway. It places the Run again only when the Run has a new dispatch. So the filter adds no command while a Run is running.
+- The refresh button places again the Runs that still have work open.
+- When the focus changes, Orca sends `workspace.changed`, often a few times. The panel waits 300 milliseconds after the last one, and then reads the focused workspace. The workspace and project lists are cached for 30 seconds. These reads go to Orca itself and run no command.
+
+Without the `workspace:read` access, the menu says so and the panel shows all projects.
+
 ## Narrow panel
+
+### Toolbar
+
+The toolbar never scrolls sideways and its parts never overlap. When the panel is narrow, the menus get shorter first, and their text ends with an ellipsis. Then the toolbar hides parts, by panel width:
+
+| Panel width | What the toolbar hides |
+| --- | --- |
+| 480 pixels or more | Nothing |
+| 440 to 480 | The word `detail`. The switch stays |
+| 380 to 440 | The text of the Workers menu. Its icon stays |
+| 280 to 380 | The text of the project menu. Its icon stays |
+| 240 to 280 | The refresh button |
+| Less than 240 | The `detail` switch |
+
+Each tier also hides what the tiers above it hide. The Run menu always keeps its text. The tooltip of each menu has its full value. A menu that opens is at least 260 pixels wide and stays inside the panel.
+
+### Rows
 
 The text on the right of a row is the duration (or the call count) and the clock. When the panel is narrow and has many lanes, a row drops the agent logo first, and then these texts. It keeps at least 84 pixels for the title, which is about 6 Chinese characters and an ellipsis. The rules use the text width of the row: the panel width, minus the graph on the left, minus 22 pixels of padding.
 
@@ -125,12 +182,14 @@ These are not translated: task titles, the Run objective, commands, tool names, 
 
 | File | What it does |
 | --- | --- |
-| `orca-plugin.json` | The manifest. The execution level is `trusted-worker`, and the access is `storage:own` and `agent:read`. |
+| `orca-plugin.json` | The manifest. The execution level is `trusted-worker`, and the access is `storage:own`, `agent:read` and `workspace:read`. |
 | `src/worker.ts` | The worker. It answers the requests of the panel. It has no timer of its own. |
 | `src/orca-cli.ts` | Calls `orca orchestration … --json`. It allows only read-only commands. |
 | `src/run-store.ts` | Reads the tasks and dispatches of a Run, and caches the parts that have ended. |
+| `src/project-store.ts` | Reads the focused workspace and the workspace and project lists from Orca, and places Runs in projects. |
 | `src/protocol.ts` | The request types between the panel and the worker. |
 | `src/lib/` | Pure functions: time parsing, steps, rows, line layout, the drawing direction, event matching and the refresh rules. The tests are in the same folder. |
+| `src/lib/projects.ts` | The rules that place a Run in projects and filter the Run list. |
 | `src/lib/i18n.ts` | The Chinese and English tables of all fixed text. |
 | `src/lib/agent-icons.ts` | The agent logos, copied from Orca. |
 | `src/panel.html`, `src/panel.ts` | The panel. HTML and SVG, with no dependencies and no build step. |
@@ -142,6 +201,10 @@ The agent logos in `src/lib/agent-icons.ts` are copied without changes from Orca
 ## Data source
 
 The worker calls only these read-only commands: `run-list`, `run-show`, `task-list`, `dispatch-show`, `inbox`, `worker-read`, `worker-show`, `worker-list`. `src/orca-cli.ts` refuses all other commands. The plugin does not use the network, and it does not read the Orca database directly.
+
+For the project menu, MAG also uses three read-only calls of the Orca plugin API: `workspace.readContext` (the focused workspace), `workspace.list` and `project.list`. The panel subscribes to the event `workspace.changed`. These need the `workspace:read` access. MAG does not use `workspace:write`, and it does not change a workspace or a project.
+
+The manifest does not list `workspace.changed` under `contributes.events`. Orca delivers the events listed there to the plugin worker, and starts the worker for them. The panel subscribes to the event itself while it is open, as it does for `agent.status.changed`, so a closed panel gets no events.
 
 The agent, model and effort come from `startOptions.launch.effective` in `worker-show --full`, which is what the worker ran with. When a value is empty there, the panel uses `launch.requested`, which is what the dispatch asked for. For the agent, it first tries `startOptions.agent`.
 
@@ -216,6 +279,9 @@ orca plugin dev request local.mag view.set --data '{"debug":false}'
 - Orca does not record whether a Run has ended. For 2 minutes after all tasks are done, the footer says "No worker running"; only after that, it says "Ended".
 - The node colours for `blocked` and `waiting` are checked only with synthetic events and tests. These two states have not appeared in a real run yet.
 - It is not checked whether terminal workers send events, or whether those events match a dispatch. If they do not match, events still start reads; only the instant colour is missing.
+- The project filter is checked with the workspace ids of real `worker-list` rows (local worktrees and a folder in a project group), with tests, and on a test page with synthetic data. The reads of the workspace and project lists have not run yet on a real Orca with the access granted. Remote (`ssh:`) workspaces and Windows paths are checked only with tests.
+- A new Run with no worker yet is in every project. When its first worker starts in another project, the Run leaves the list at the next read of the Run, and the panel then shows the newest Run of the list.
+- A Run is placed again only when it is the selected Run, or on the refresh button. A Run that is not selected and starts workers in another project shows up there after a refresh.
 - The running times change in place, and a menu is not built again when its content does not change. When the content of the graph really changes (a new round, a new step, a status change), the panel still builds the whole graph again once, and the keyboard focus is lost at that moment.
 
 ## Development
