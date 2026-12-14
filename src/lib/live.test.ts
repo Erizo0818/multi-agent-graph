@@ -42,6 +42,7 @@ function dispatch(id: string, extra: Partial<DispatchInfo> = {}): DispatchInfo {
     progressNote: null,
     failure: null,
     reportSubject: null,
+    workspace: null,
     ...extra
   }
 }
@@ -166,6 +167,9 @@ test('a finished Run is kept only while its dispatches are the same; a resumed o
   assert.equal(trustedDigest(snapshotOf([a, dispatch('c')], 5_000)), null)
   assert.equal(trustedDigest(snapshotOf([], 5_000)), null)
   assert.equal(trustedDigest(null), null)
+  // A copy kept before dispatches had a workspace is read once in full.
+  const { workspace: _, ...old } = a
+  assert.equal(trustedDigest(snapshotOf([old, b], 5_000)), null)
 })
 
 test('a Run with nothing running is checked again once a minute', () => {

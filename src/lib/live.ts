@@ -112,10 +112,12 @@ export function dispatchDigest(dispatches: Pick<DispatchInfo, 'id' | 'status' | 
 /**
  * The digest to send with a read, so that an unchanged Run costs one command and no more.
  * Null when a copy cannot be kept on that ground: a running dispatch has more than its state to
- * go stale, and a Run without dispatches changes through its tasks.
+ * go stale, a Run without dispatches changes through its tasks, and a copy kept before dispatches
+ * had a workspace lacks it, so it is read once in full.
  */
 export function trustedDigest(snapshot: RunSnapshot | null): string | null {
   if (!snapshot || snapshot.dispatches.length === 0 || !snapshot.dispatches.every(isDispatchSettled)) return null
+  if (!snapshot.dispatches.every((dispatch) => 'workspace' in dispatch)) return null
   return dispatchDigest(snapshot.dispatches)
 }
 
