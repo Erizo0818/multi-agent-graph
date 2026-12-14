@@ -25,7 +25,7 @@ import {
   type AgentHints
 } from './lib/live'
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
-import { ALL_PROJECTS, CURRENT_PROJECT, pickRun, runsInProject, shownProject, type RunPlace } from './lib/projects'
+import { ALL_PROJECTS, CURRENT_PROJECT, hostKey, pickRun, runsInProject, shownProject, type RunPlace } from './lib/projects'
 import type { ProjectsAnswer } from './protocol'
 import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
@@ -1158,7 +1158,7 @@ function projectItems(): HTMLElement[] {
   }
   if (listed.length) items.push(el('div', 'sep'))
   for (const entry of listed) {
-    const host = entry.host && entry.host !== 'local' ? entry.host : ''
+    const host = hostKey(entry.host) === 'local' ? '' : hostKey(entry.host)
     const item = menuItem({ checked: view.project === entry.key, title: entry.name, sub: [text.projectRuns(placedIn(entry.key)), host].filter(Boolean).join(' · ') })
     item.onclick = () => chooseProject(entry.key)
     items.push(item)
