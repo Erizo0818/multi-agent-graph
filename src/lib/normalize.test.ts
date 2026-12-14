@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { dispatchStatus, isDispatchSettled } from './model'
-import { compactMessage, isCliId, listSignature, mergeMessages, normalizeDispatch, normalizeRun, normalizeTask, reportSubject } from './normalize'
+import { compactMessage, isCliId, listSignature, mergeMessages, normalizeDispatch, normalizeRun, normalizeTask, reportSubject, subagentCallIds } from './normalize'
 import { normalizeView, toggled } from './view'
 
 test('tasks: deps and result are JSON text, times are UTC', () => {
@@ -181,4 +181,38 @@ test('ids for the CLI: plain ids pass, anything that reads as an option does not
   assert.equal(isCliId('a b'), false)
   assert.equal(isCliId('a'.repeat(129)), false)
   assert.equal(isCliId(42), false)
+})
+
+test('transcript messages: the output of a subagent call, Orca\'s subagent blocks and the mark of a child\'s message are kept', () => {
+  const raw = [
+    {
+      id: 'm1',
+      timestamp: 5,
+      role: 'assistant',
+      blocks: [
+        { type: 'tool-call', name: 'Agent', input: { description: 'Review', subagent_type: 'Explore' }, state: 'completed', callId: 'toolu_1', durationMs: 900 },
+        { type: 'tool-result', output: 'The report.', callId: 'toolu_1', isError: false },
+        { type: 'tool-call', name: 'Bash', input: { command: 'ls' }, state: 'completed', callId: 'toolu_2' },
+        { type: 'tool-result', output: 'a lot of listing', callId: 'toolu_2', isError: false }
+      ]
+    },
+    {
+      id: 'm2',
+      timestamp: 6,
+      role: 'system',
+      blocks: [{ type: 'subagent', id: 'a1', label: 'Review', state: 'completed', run: 'toolu_1', groupId: 'g', startedAt: 5, settledAt: 905, tokens: 12, model: 'm', lastMessage: 'The report.' }]
+    },
+    { id: 'm3', timestamp: 7, role: 'assistant', agentId: 'a1', providerParentRef: 'toolu_1', blocks: [{ type: 'text', text: 'child work' }] }
+  ]
+  const keep = subagentCallIds(raw)
+  assert.deepEqual([...keep], ['toolu_1'])
+  const [call, row, child] = raw.map((message) => compactMessage(message, keep))
+  assert.deepEqual(call.blocks, [
+    { type: 'tool-call', name: 'Agent', state: 'completed', callId: 'toolu_1', durationMs: 900, input: { description: 'Review', subagent_type: 'Explore' } },
+    { type: 'tool-result', callId: 'toolu_1', isError: false, output: 'The report.' },
+    { type: 'tool-call', name: 'Bash', state: 'completed', callId: 'toolu_2', input: { command: 'ls' } }
+  ])
+  assert.deepEqual(row.blocks, [{ type: 'subagent', agent: { id: 'a1', label: 'Review', state: 'completed', run: 'toolu_1', startedAt: 5, settledAt: 905, lastMessage: 'The report.' } }])
+  assert.equal(child.agentId, 'a1')
+  assert.equal(compactMessage(raw[0]).blocks?.some((block) => block.type === 'tool-result'), false)
 })

@@ -1,7 +1,7 @@
 // Maps the raw records of `orca orchestration … --full --json` to the plugin's own model.
 import type { DispatchInfo, RunInfo, TaskInfo } from './model'
 import { workspaceRefOf } from './projects'
-import type { TranscriptMessage } from './steps'
+import { isSubagentCall, type SubagentEntry, type TranscriptBlock, type TranscriptMessage } from './steps'
 import { parseTime } from './time'
 
 type Raw = Record<string, unknown>
@@ -137,8 +137,61 @@ function clipText(value: unknown): unknown {
   return typeof value === 'string' && value.length > TEXT_LIMIT ? value.slice(0, TEXT_LIMIT) : value
 }
 
-/** Drops tool output and clips long text, so cached transcripts stay small. */
-export function compactMessage(raw: unknown): TranscriptMessage {
+const ENTRY_TEXTS = ['id', 'label', 'state', 'agentType', 'run', 'parentId'] as const
+
+/** The fields of a subagent that the graph uses, from a `subagent` block or a `subagent-group` entry. */
+function subagentEntry(raw: unknown): SubagentEntry {
+  const entry = record(raw)
+  const kept: SubagentEntry = { id: String(entry.id ?? '') }
+  for (const key of ENTRY_TEXTS) if (key !== 'id' && typeof entry[key] === 'string') kept[key] = entry[key] as string
+  if (typeof entry.startedAt === 'number') kept.startedAt = entry.startedAt
+  if (typeof entry.settledAt === 'number') kept.settledAt = entry.settledAt
+  if (typeof entry.lastMessage === 'string') kept.lastMessage = clipText(entry.lastMessage) as string
+  if (entry.background === true) kept.background = true
+  return kept
+}
+
+function compactBlock(block: Raw, keepOutput: ReadonlySet<string>): TranscriptBlock | null {
+  if (block.type === 'text') return { type: 'text', text: String(clipText(block.text) ?? '') }
+  if (block.type === 'tool-call') {
+    return {
+      type: 'tool-call',
+      name: String(block.name ?? 'tool'),
+      state: typeof block.state === 'string' ? block.state : undefined,
+      ...(typeof block.callId === 'string' ? { callId: block.callId } : {}),
+      ...(typeof block.durationMs === 'number' ? { durationMs: block.durationMs } : {}),
+      input:
+        block.input && typeof block.input === 'object'
+          ? Object.fromEntries(Object.entries(block.input as Raw).map(([key, value]) => [key, clipText(value)]))
+          : clipText(block.input)
+    }
+  }
+  // Why: only what a subagent returned is worth keeping; other output would fill the cache.
+  if (block.type === 'tool-result' && typeof block.callId === 'string' && keepOutput.has(block.callId)) {
+    return { type: 'tool-result', callId: block.callId, isError: block.isError === true, output: String(clipText(block.output) ?? '') }
+  }
+  if (block.type === 'subagent') return { type: 'subagent', agent: subagentEntry(block) }
+  if (block.type === 'subagent-group') return { type: 'subagent-group', agents: (Array.isArray(block.agents) ? block.agents : []).map(subagentEntry) }
+  return null
+}
+
+/** The ids of the calls whose output a subagent returned: the calls that start or wait for one. */
+export function subagentCallIds(messages: unknown[]): Set<string> {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    for (const block of (record(message).blocks as unknown[] | undefined) ?? []) {
+      const item = record(block)
+      if (item.type === 'tool-call' && typeof item.callId === 'string' && isSubagentCall(typeof item.name === 'string' ? item.name : undefined)) ids.add(item.callId)
+    }
+  }
+  return ids
+}
+
+/**
+ * Drops tool output and clips long text, so cached transcripts stay small. It keeps the output of
+ * the calls in `keepOutput`, Orca's subagent blocks, and the mark of a subagent's own messages.
+ */
+export function compactMessage(raw: unknown, keepOutput: ReadonlySet<string> = new Set()): TranscriptMessage {
   const message = record(raw)
   const blocks = Array.isArray(message.blocks) ? message.blocks.map(record) : []
   const from = record(record(message.from).orchestration)
@@ -146,25 +199,12 @@ export function compactMessage(raw: unknown): TranscriptMessage {
     id: typeof message.id === 'string' ? message.id : undefined,
     timestamp: typeof message.timestamp === 'number' ? message.timestamp : (parseTime(message.timestamp) ?? 0),
     role: String(message.role ?? 'assistant'),
-    blocks: blocks
-      .filter((block) => block.type === 'text' || block.type === 'tool-call')
-      .map((block) =>
-        block.type === 'text'
-          ? { type: 'text', text: String(clipText(block.text) ?? '') }
-          : {
-              type: 'tool-call',
-              name: String(block.name ?? 'tool'),
-              state: typeof block.state === 'string' ? block.state : undefined,
-              input:
-                block.input && typeof block.input === 'object'
-                  ? Object.fromEntries(Object.entries(block.input as Raw).map(([key, value]) => [key, clipText(value)]))
-                  : clipText(block.input)
-            }
-      ),
+    blocks: blocks.map((block) => compactBlock(block, keepOutput)).filter((block): block is TranscriptBlock => block !== null),
     from:
       typeof from.dispatchId === 'string' || typeof from.message === 'string'
         ? { orchestration: { message: from.message as string | undefined, dispatchId: from.dispatchId as string | undefined } }
-        : null
+        : null,
+    ...(typeof message.agentId === 'string' ? { agentId: message.agentId } : {})
   }
 }
 

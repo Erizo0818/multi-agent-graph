@@ -10,7 +10,8 @@ import {
   normalizeDispatch,
   normalizeRun,
   normalizeTask,
-  reportSubject
+  reportSubject,
+  subagentCallIds
 } from './lib/normalize'
 import { isTruncated, messagesOfDispatch, splitSteps, type TranscriptMessage } from './lib/steps'
 import { orchestration } from './orca-cli'
@@ -211,13 +212,16 @@ export async function loadSteps(dispatchId: string, root: string | null, refresh
     steps.set(dispatchId, { messages: [], result })
     return result
   }
-  const fresh = (read.transcript?.messages ?? []).map(compactMessage)
+  const rawMessages = read.transcript?.messages ?? []
+  // Why: a subagent's result may come back in a later read than the call that started it.
+  const keep = subagentCallIds([...rawMessages, ...(refresh ? [] : (cached?.messages ?? []))])
+  const fresh = rawMessages.map((message) => compactMessage(message, keep))
   // Why: a read returns only the newest 50 messages; keep the older ones seen while it ran.
   const messages = messagesOfDispatch(mergeMessages(refresh ? [] : (cached?.messages ?? []), fresh), dispatchId)
   const result: StepsResult = {
     dispatchId,
     source: 'transcript',
-    steps: splitSteps(messages, { root }),
+    steps: splitSteps(messages, { root, ended: final }),
     truncated: isTruncated(messages),
     messageCount: messages.length,
     final,

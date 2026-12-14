@@ -2,6 +2,24 @@
 // One step = one `reasoning` message plus the tool calls and text after it, up to the next
 // `reasoning` message. A `user` message is a step of its own.
 
+/** A subagent as Orca keeps it in a `subagent` block, or in the `agents` of a `subagent-group` block. */
+export type SubagentEntry = {
+  id: string
+  label?: string
+  /** `working`, `idle`, `completed`, `failed`, `stopped` or `unverifiable`. */
+  state?: string
+  startedAt?: number
+  settledAt?: number
+  agentType?: string
+  /** Once it has settled, its result. */
+  lastMessage?: string
+  /** The run that `state` describes: for Claude, the id of the `Agent` call that started it. */
+  run?: string
+  background?: boolean
+  /** The subagent that started it, when not the worker itself. */
+  parentId?: string
+}
+
 export type TranscriptBlock = {
   type: string
   text?: string
@@ -9,6 +27,15 @@ export type TranscriptBlock = {
   input?: unknown
   state?: string
   exitCode?: number
+  callId?: string
+  durationMs?: number
+  /** A `tool-result` block: the output of the call with the same `callId`. */
+  output?: string
+  isError?: boolean
+  /** A `subagent` block. */
+  agent?: SubagentEntry
+  /** A `subagent-group` block. */
+  agents?: SubagentEntry[]
 }
 
 export type TranscriptMessage = {
@@ -17,6 +44,8 @@ export type TranscriptMessage = {
   role: string
   blocks?: TranscriptBlock[]
   from?: { orchestration?: { message?: string; dispatchId?: string } } | null
+  /** Set on the messages of a subagent, which Orca puts in its worker's transcript. */
+  agentId?: string
 }
 
 /** `saved`: the call read the saved full output of the last command; `arg` is then empty. */
@@ -34,6 +63,24 @@ export type StepLabel =
   /** A command, a tool argument, or tool names with their counts: shown as it is. */
   | { key: 'raw'; text: string }
 
+/** How a subagent stands. `lost`: the worker has ended, and the subagent's result is not in the records that can be read. */
+export type SubagentState = 'running' | 'done' | 'failed' | 'stopped' | 'lost'
+
+/** A subagent that a step started: a Claude `Agent` (once `Task`) call, or a Codex `spawn_agent` call. */
+export type Subagent = {
+  /** The id of the tool call that started it. */
+  id: string
+  ts: number
+  /** When its result came back to the worker; null while it runs, and when the result is not known. */
+  end: number | null
+  description: string
+  type: string | null
+  background: boolean
+  state: SubagentState
+  /** The start of the report that it returned. */
+  report: string
+}
+
 export type Step = {
   ts: number
   end: number
@@ -48,6 +95,8 @@ export type Step = {
   /** The first tool calls, at most MAX_TOOL_LINES. */
   tools: ToolLine[]
   toolCount: number
+  /** The subagents that the step started. A step cached before subagents were read has none. */
+  agents?: Subagent[]
 }
 
 export const MAX_TOOL_LINES = 6
@@ -179,6 +228,125 @@ function labelOf(step: RawStep): { label: StepLabel; mono: boolean } {
   return plain({ key: 'raw', text: [...counts].map(([name, count]) => `${name} ×${count}`).join(' · ') })
 }
 
+/** Tool calls that start a subagent: Claude's `Agent` (once `Task`), Codex's `spawn_agent`. */
+const SPAWN_CALLS = new Set(['Agent', 'Task', 'spawn_agent'])
+/** Codex waits for its subagents with this call; its output is their answers. */
+const WAIT_CALL = 'wait_agent'
+const REPORT_LIMIT = 1200
+/** What Claude answers at once when a subagent runs in the background. */
+const ASYNC_LAUNCH = /^Async agent launched/i
+
+/** Whether the output of this call is kept: it is what a subagent returned. */
+export function isSubagentCall(name: string | undefined): boolean {
+  return name !== undefined && (SPAWN_CALLS.has(name) || name === WAIT_CALL)
+}
+
+/** Claude frames the report a subagent hands back: a `[Subagent hand-back]` line, then the report indented by two spaces. */
+function handBack(output: string): string {
+  const lines = output.split('\n')
+  let frame = -1
+  lines.forEach((line, index) => {
+    if (line.startsWith('[Subagent hand-back]')) frame = index
+  })
+  if (frame === -1) return output.trim()
+  return lines
+    .slice(frame + 1)
+    .map((line) => line.replace(/^ {2}/, ''))
+    .join('\n')
+    .trim()
+}
+
+function field(input: unknown, key: string): unknown {
+  return input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+type Call = { block: TranscriptBlock; ts: number; next: number | null; result: TranscriptBlock | null }
+
+const ENTRY_STATE: Record<string, SubagentState> = { working: 'running', idle: 'running', completed: 'done', failed: 'failed', stopped: 'stopped', unverifiable: 'lost' }
+
+/**
+ * The subagents that the worker started, by the id of the call that started each. Orca keeps a
+ * `subagent` block for each one and revises it in place: its state, when it settled, and its result.
+ * Claude's block names the `Agent` call in `run`; Codex's block is the child that `spawn_agent` lists
+ * in its `agents`. Without a block, the call itself tells what it can: a foreground call ends with
+ * the report, and a Codex child that a `wait_agent` waited for alone ends with that wait. A worker
+ * that has ended leaves a subagent with no known result as `lost`, not failed.
+ */
+export function readSubagents(messages: TranscriptMessage[], ended: boolean): Map<string, Subagent> {
+  const own = messages.filter((message) => !message.agentId)
+  const spawns: Call[] = []
+  const waits: Call[] = []
+  const results = new Map<string, TranscriptBlock>()
+  const entries: SubagentEntry[] = []
+  own.forEach((message, index) => {
+    const next = own.slice(index + 1).find((later) => later.timestamp > message.timestamp)?.timestamp ?? null
+    for (const block of message.blocks ?? []) {
+      if (block.type === 'tool-result' && block.callId) results.set(block.callId, block)
+      else if (block.type === 'subagent' && block.agent && !block.agent.parentId) entries.push(block.agent)
+      else if (block.type === 'subagent-group') entries.push(...(block.agents ?? []))
+      else if (block.type === 'tool-call' && block.callId && block.name && SPAWN_CALLS.has(block.name)) spawns.push({ block, ts: message.timestamp, next, result: null })
+      else if (block.type === 'tool-call' && block.callId && block.name === WAIT_CALL) waits.push({ block, ts: message.timestamp, next, result: null })
+    }
+  })
+  const withResult = (call: Call): Call => ({ ...call, result: results.get(call.block.callId!) ?? null })
+  const endOf = (call: Call): number | null => (typeof call.block.durationMs === 'number' ? call.ts + call.block.durationMs : call.next)
+
+  const found = new Map<string, Subagent>()
+  for (const spawn of spawns.map(withResult)) {
+    const { block, result } = spawn
+    const input = block.input
+    const children = Array.isArray(field(input, 'agents')) ? (field(input, 'agents') as unknown[]).map(String) : []
+    const entry =
+      entries.find((item) => item.run === block.callId) ?? (children.length ? entries.find((item) => children.includes(item.id)) : undefined)
+    const output = result?.output ?? ''
+    const launched = ASYNC_LAUNCH.test(output)
+    const background = field(input, 'run_in_background') === true || entry?.background === true || launched
+    const agent: Subagent = {
+      id: block.callId!,
+      ts: entry?.startedAt ?? spawn.ts,
+      end: null,
+      description: text(field(input, 'description')) || entry?.label || '',
+      type: text(field(input, 'subagent_type')) || entry?.agentType || null,
+      background,
+      state: 'running',
+      report: ''
+    }
+    if (entry?.state && ENTRY_STATE[entry.state]) {
+      agent.state = ENTRY_STATE[entry.state]
+      agent.end = agent.state === 'running' || agent.state === 'lost' ? null : (entry.settledAt ?? endOf(spawn))
+      agent.report = agent.state === 'running' ? '' : (entry.lastMessage ?? '')
+      // Why: the call's own output holds the whole report of a foreground subagent; the block keeps only its start.
+      if (agent.state === 'done' && result && !background && !launched && output) agent.report = handBack(output)
+    } else if (block.state === 'failed' || result?.isError || /^Agent spawn failed/i.test(output)) {
+      agent.state = 'failed'
+      agent.end = endOf(spawn)
+      agent.report = handBack(output)
+    } else if (block.name !== 'spawn_agent' && !background && block.state !== 'running' && result) {
+      agent.state = 'done'
+      agent.end = endOf(spawn)
+      agent.report = handBack(output)
+    } else if (children.length === 1) {
+      const wait = waits.map(withResult).find((call) => {
+        const waited = field(call.block.input, 'agents')
+        return Array.isArray(waited) && waited.length === 1 && String(waited[0]) === children[0] && call.block.state === 'completed' && call.result
+      })
+      if (wait) {
+        agent.state = 'done'
+        agent.end = endOf(wait)
+        agent.report = (wait.result?.output ?? '').trim()
+      }
+    }
+    if (ended && agent.state === 'running') agent.state = 'lost'
+    agent.report = clip(agent.report, REPORT_LIMIT)
+    found.set(agent.id, agent)
+  }
+  return found
+}
+
 /** True when the transcript window starts after the worker's first message. */
 export function isTruncated(messages: TranscriptMessage[]): boolean {
   return messages.length > 0 && messages[0].role !== 'user'
@@ -203,13 +371,19 @@ export function messagesOfDispatch(messages: TranscriptMessage[], dispatchId: st
 
 export function splitSteps(
   messages: TranscriptMessage[],
-  options: { root?: string | null; dispatchId?: string | null } = {}
+  options: { root?: string | null; dispatchId?: string | null; ended?: boolean } = {}
 ): Step[] {
   const root = options.root ?? null
   const raw: RawStep[] = []
+  /** The step of each call that started a subagent. */
+  const spawnedIn = new Map<string, number>()
   let current: RawStep | null = null
   let seenUser = false
-  for (const message of messagesOfDispatch(messages, options.dispatchId ?? null)) {
+  const mine = messagesOfDispatch(messages, options.dispatchId ?? null)
+  // Why: a subagent's own messages are its work, not the worker's; its row stands for them. Orca's
+  // note that a subagent started is no step either.
+  const own = mine.filter((message) => !message.agentId && !message.blocks?.some((block) => block.type === 'subagent' || block.type === 'subagent-group'))
+  for (const message of own) {
     if (message.role === 'user') {
       const isTask = message.from?.orchestration?.message === 'task' || !seenUser
       raw.push({ ts: message.timestamp, end: message.timestamp, kind: 'task', first: isTask, think: '', text: '', tools: [] })
@@ -222,13 +396,15 @@ export function splitSteps(
       raw.push(current)
     }
     for (const block of message.blocks ?? []) {
+      if (block.type === 'tool-call' && block.callId && block.name && SPAWN_CALLS.has(block.name)) spawnedIn.set(block.callId, raw.length - 1)
       if (block.type === 'tool-call') current.tools.push(rawTool(block, root))
       else if (block.type === 'text' && message.role === 'reasoning') current.think += block.text ?? ''
       else if (block.type === 'text') current.text += `${current.text ? '\n' : ''}${block.text ?? ''}`
     }
     current.end = message.timestamp
   }
-  return raw.map((step) => ({
+  const agents = readSubagents(mine, options.ended === true)
+  return raw.map((step, index) => ({
     ts: step.ts,
     end: step.end,
     kind: step.kind,
@@ -241,6 +417,7 @@ export function splitSteps(
       failed: tool.failed,
       ...(tool.saved ? { saved: true as const } : {})
     })),
-    toolCount: step.tools.length
+    toolCount: step.tools.length,
+    agents: [...agents.values()].filter((agent) => spawnedIn.get(agent.id) === index)
   }))
 }

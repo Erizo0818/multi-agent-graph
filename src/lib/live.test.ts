@@ -15,7 +15,7 @@ import {
   snapshotSignature,
   withAgentHints
 } from './live'
-import { dispatchStatus, POLL_GRACE_MS, type DispatchInfo, type RunSnapshot } from './model'
+import { dispatchStatus, POLL_GRACE_MS, stepsAreCurrent, type DispatchInfo, type RunSnapshot } from './model'
 
 const SESSION_A = 'aaaaaaaa-1111-2222-3333-444444444444'
 const SESSION_B = 'bbbbbbbb-1111-2222-3333-444444444444'
@@ -184,4 +184,12 @@ test('the signature changes with what the graph shows, not with when it was read
   assert.ok(snapshotSignature(before) !== snapshotSignature(snapshotOf([dispatch('a', { activity: 'waiting' })])))
   assert.ok(snapshotSignature(before) !== snapshotSignature(snapshotOf([dispatch('a'), dispatch('b')])))
   assert.equal(snapshotSignature(null), '')
+})
+
+test('steps kept before steps named their subagents are read again once', () => {
+  const step = { ts: 1, end: 1, kind: 'step' as const, label: { key: 'think' as const }, mono: false, think: '', text: '', tools: [], toolCount: 0 }
+  const result = { dispatchId: 'a', source: 'transcript' as const, steps: [{ ...step, agents: [] }], truncated: false, messageCount: 1, final: true, fetchedAt: 0 }
+  assert.equal(stepsAreCurrent(result), true)
+  assert.equal(stepsAreCurrent({ ...result, steps: [step] }), false)
+  assert.equal(stepsAreCurrent({ ...result, source: 'terminal', steps: [] }), true)
 })

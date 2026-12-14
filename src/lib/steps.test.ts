@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { isTruncated, messagesOfDispatch, splitSteps, type TranscriptMessage } from './steps'
+import { isTruncated, messagesOfDispatch, splitSteps, type SubagentEntry, type TranscriptMessage } from './steps'
 
 const ROOT = '/work/app'
 let clock = 1_000
@@ -260,4 +260,98 @@ test('a session that served two dispatches is cut at the user message of each', 
 test('a later user message without a task marker is a message, not the task', () => {
   const steps = splitSteps([user('ctx_1'), reasoning('a'), user('ctx_1', 'reply')])
   assert.deepEqual(steps.map((step) => step.label.key), ['task', 'think', 'message'])
+})
+
+// ---- subagents (synthetic transcripts in the shape that Orca's structured journal serves) ----
+
+function spawn(callId: string, name: string, input: unknown, result: { output: string; isError?: boolean } | null, state = 'completed', durationMs?: number): TranscriptMessage {
+  clock += 1_000
+  return {
+    id: `c${clock}`,
+    timestamp: clock,
+    role: 'assistant',
+    blocks: [
+      { type: 'tool-call', name, input, state, callId, ...(durationMs === undefined ? {} : { durationMs }) },
+      ...(result ? [{ type: 'tool-result', callId, output: result.output, isError: result.isError === true }] : [])
+    ]
+  }
+}
+
+function row(agent: SubagentEntry): TranscriptMessage {
+  clock += 1
+  return { id: `sys-${agent.id}`, timestamp: clock, role: 'system', blocks: [{ type: 'text', text: 'Kicked off subagent' }, { type: 'subagent', agent }] }
+}
+
+function childCall(agentId: string, name: string, input: unknown): TranscriptMessage {
+  return { ...call(name, input), agentId }
+}
+
+test('subagents: a Claude Agent call is one, with its description, type and report; its own calls are not the worker steps', () => {
+  clock = 1_000
+  const messages = [
+    user('ctx_1'),
+    reasoning('Split the review.'),
+    spawn('toolu_1', 'Agent', { description: 'Review the API', subagent_type: 'Explore', prompt: 'Look at src/api.' }, { output: '[Subagent hand-back]\n  The API has 3 routes.\n  None is tested.' }, 'completed', 95_000),
+    childCall('agent-1', 'Bash', { command: 'rg -n route src/api' }),
+    childCall('agent-1', 'Read', { file_path: `${ROOT}/src/api/index.ts` }),
+    spawn('toolu_2', 'Task', { description: 'Old name, same thing' }, { output: 'Done.' }),
+    reasoning('Write the summary.'),
+    reply('Both are back.')
+  ]
+  const steps = splitSteps(messages, { root: ROOT })
+  assert.deepEqual(steps.map((step) => [step.toolCount, step.agents?.length]), [[0, 0], [2, 2], [0, 0]])
+  const [first, second] = steps[1].agents!
+  assert.deepEqual(first, { id: 'toolu_1', ts: 4_000, end: 99_000, description: 'Review the API', type: 'Explore', background: false, state: 'done', report: 'The API has 3 routes.\nNone is tested.' })
+  // Without a duration, the result came back before the next message of the worker.
+  assert.deepEqual([second.id, second.type, second.state, second.end, second.report], ['toolu_2', null, 'done', 8_000, 'Done.'])
+  // The other tool calls of the step are shown as before.
+  assert.deepEqual(steps[1].tools.map((tool) => tool.name), ['Agent', 'Task'])
+})
+
+test('subagents: Orca\'s subagent block gives the state, the times and the result; a background one runs until it settles', () => {
+  clock = 1_000
+  const start = [user('ctx_1'), reasoning('Watch the build.'), spawn('toolu_9', 'Agent', { description: 'Watch the build', run_in_background: true }, { output: 'Async agent launched successfully. agentId: a9' })]
+  const running = [...start, row({ id: 'a9', label: 'Watch the build', state: 'working', startedAt: 4_000, run: 'toolu_9', background: true })]
+  const [live] = splitSteps(running, {})[1].agents!
+  assert.deepEqual([live.state, live.background, live.end, live.ts], ['running', true, null, 4_000])
+
+  const settled = [...start, row({ id: 'a9', label: 'Watch the build', state: 'completed', startedAt: 4_000, settledAt: 64_000, run: 'toolu_9', background: true, lastMessage: 'The build passed.' })]
+  const [done] = splitSteps(settled, { ended: true })[1].agents!
+  assert.deepEqual([done.state, done.end, done.report], ['done', 64_000, 'The build passed.'])
+
+  // The worker ended and its last read still shows it running: the result is not in the records.
+  const [lost] = splitSteps(running, { ended: true })[1].agents!
+  assert.deepEqual([lost.state, lost.end, lost.report], ['lost', null, ''])
+  // Orca's note that the subagent started is not a step.
+  assert.equal(splitSteps(settled, {}).length, 2)
+
+  const stopped = [...start, row({ id: 'a9', state: 'stopped', startedAt: 4_000, settledAt: 9_000, run: 'toolu_9' })]
+  assert.deepEqual(splitSteps(stopped, {})[1].agents!.map((agent) => [agent.state, agent.end]), [['stopped', 9_000]])
+})
+
+test('subagents: a Codex spawn_agent is one; its child is paired by id, or by a wait_agent that waited for it alone', () => {
+  clock = 1_000
+  const spawned = [user('ctx_1'), reasoning('Fan out.'), spawn('call_1', 'spawn_agent', { description: 'Count the files', agents: ['thr_1'], prompt: 'Count.' }, { output: 'Spawned' })]
+  const [running] = splitSteps(spawned, {})[1].agents!
+  assert.deepEqual([running.id, running.description, running.state], ['call_1', 'Count the files', 'running'])
+
+  const withRow = [...spawned, row({ id: 'thr_1', label: 'Count the files', state: 'completed', startedAt: 3_500, settledAt: 20_000, background: true, lastMessage: '42 files.' })]
+  const [paired] = splitSteps(withRow, {})[1].agents!
+  assert.deepEqual([paired.state, paired.ts, paired.end, paired.report, paired.background], ['done', 3_500, 20_000, '42 files.', true])
+
+  const waited = [...spawned, spawn('call_2', 'wait_agent', { agents: ['thr_1'] }, { output: '42 files.' }, 'completed', 15_000)]
+  const [byWait] = splitSteps(waited, {})[1].agents!
+  // It came back when the wait ended: the wait's own time plus its duration.
+  assert.deepEqual([byWait.state, byWait.end, byWait.report], ['done', waited.at(-1)!.timestamp + 15_000, '42 files.'])
+
+  const failed = [user('ctx_1'), spawn('call_3', 'spawn_agent', { description: 'Too many' }, { output: 'Agent spawn failed' }, 'failed')]
+  assert.deepEqual(splitSteps(failed, { ended: true })[1].agents!.map((agent) => agent.state), ['failed'])
+})
+
+test('subagents: a call that is not one keeps its step as before, and a block without its call is left out', () => {
+  clock = 1_000
+  const messages = [user('ctx_1'), reasoning('Read.'), call('Read', { file_path: `${ROOT}/a.ts` }), row({ id: 'orphan', state: 'completed', run: 'toolu_gone' })]
+  const steps = splitSteps(messages, { root: ROOT })
+  assert.deepEqual(steps.map((step) => step.agents), [[], []])
+  assert.equal(steps[1].label.key, 'read')
 })
