@@ -268,6 +268,12 @@ type Call = { block: TranscriptBlock; ts: number; next: number | null; result: T
 
 const ENTRY_STATE: Record<string, SubagentState> = { working: 'running', idle: 'running', completed: 'done', failed: 'failed', stopped: 'stopped', unverifiable: 'lost' }
 
+/** Orca keeps an `idle` child that still exists but does no work: a Codex child that answered stays so. */
+function entryState(entry: SubagentEntry): SubagentState | undefined {
+  if (entry.state === 'idle' && (entry.settledAt !== undefined || entry.lastMessage !== undefined)) return 'done'
+  return entry.state ? ENTRY_STATE[entry.state] : undefined
+}
+
 /**
  * The subagents that the worker started, by the id of the call that started each. Orca keeps a
  * `subagent` block for each one and revises it in place: its state, when it settled, and its result.
@@ -315,8 +321,9 @@ export function readSubagents(messages: TranscriptMessage[], ended: boolean): Ma
       state: 'running',
       report: ''
     }
-    if (entry?.state && ENTRY_STATE[entry.state]) {
-      agent.state = ENTRY_STATE[entry.state]
+    const known = entry && entryState(entry)
+    if (known) {
+      agent.state = known
       agent.end = agent.state === 'running' || agent.state === 'lost' ? null : (entry.settledAt ?? endOf(spawn))
       agent.report = agent.state === 'running' ? '' : (entry.lastMessage ?? '')
       // Why: the call's own output holds the whole report of a foreground subagent; the block keeps only its start.

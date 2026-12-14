@@ -344,6 +344,13 @@ test('subagents: a Codex spawn_agent is one; its child is paired by id, or by a 
   // It came back when the wait ended: the wait's own time plus its duration.
   assert.deepEqual([byWait.state, byWait.end, byWait.report], ['done', waited.at(-1)!.timestamp + 15_000, '42 files.'])
 
+  // A Codex child that answered and stays open is idle: done once it has an end or a message, else still running.
+  const answered = [...spawned, row({ id: 'thr_1', state: 'idle', startedAt: 3_500, settledAt: 12_000, background: true, lastMessage: '42 files.' })]
+  assert.deepEqual(splitSteps(answered, {})[1].agents!.map((agent) => [agent.state, agent.end, agent.report]), [['done', 12_000, '42 files.']])
+  const quiet = [...spawned, row({ id: 'thr_1', state: 'idle', startedAt: 3_500, background: true })]
+  assert.deepEqual(splitSteps(quiet, {})[1].agents!.map((agent) => agent.state), ['running'])
+  assert.deepEqual(splitSteps(quiet, { ended: true })[1].agents!.map((agent) => agent.state), ['lost'])
+
   const failed = [user('ctx_1'), spawn('call_3', 'spawn_agent', { description: 'Too many' }, { output: 'Agent spawn failed' }, 'failed')]
   assert.deepEqual(splitSteps(failed, { ended: true })[1].agents!.map((agent) => agent.state), ['failed'])
 })
