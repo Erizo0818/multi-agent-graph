@@ -86,3 +86,11 @@ export function normalizeView(value: unknown): ViewState {
 export function toggled(list: string[], item: string): string[] {
   return list.includes(item) ? list.filter((other) => other !== item) : [...list, item]
 }
+
+/**
+ * "Show all" in the Workers menu shows the workers it lists. A worker it does not list, such as
+ * one in another project, keeps the choice the user made for it.
+ */
+export function showListed(hidden: string[], listed: string[]): string[] {
+  return hidden.filter((id) => !listed.includes(id))
+}
