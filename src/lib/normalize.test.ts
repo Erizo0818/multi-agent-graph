@@ -216,3 +216,11 @@ test('transcript messages: the output of a subagent call, Orca\'s subagent block
   assert.equal(child.agentId, 'a1')
   assert.equal(compactMessage(raw[0]).blocks?.some((block) => block.type === 'tool-result'), false)
 })
+
+test('transcript messages: a later read of a subagent block replaces the one kept from an earlier read', () => {
+  const block = (state: string, lastMessage?: string) => ({ id: 'sys-1', timestamp: 6, role: 'system', blocks: [{ type: 'subagent', id: 'a1', state, run: 'toolu_1', ...(lastMessage ? { lastMessage } : {}) }] })
+  const kept = [compactMessage({ id: 'm1', timestamp: 5, role: 'assistant', blocks: [] }), compactMessage(block('working'))]
+  const merged = mergeMessages(kept, [compactMessage(block('completed', 'The report.'))])
+  assert.deepEqual(merged.map((message) => message.blocks?.[0]?.agent?.state ?? message.id), ['m1', 'completed'])
+  assert.equal(merged[1].blocks?.[0]?.agent?.lastMessage, 'The report.')
+})
