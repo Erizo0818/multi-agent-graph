@@ -464,3 +464,26 @@ test('polling: fast while a dispatch is live, a grace period after, then slow, t
   const pending = snapshotOf([...done.tasks, task('tE', 'E', ['tD'], 'pending')], done.dispatches)
   assert.equal(pollDelay(runLiveness(pending), end + 3 * 3_600_000), 30_000)
 })
+
+test('a lane has the workspace of its newest dispatch that records one', () => {
+  const ws = (path: string) => ({ workspace: { id: `proj-a::${path}`, host: 'local' } })
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A'), task('tF', '再检查一下第 3 条'), task('tB', '审查 B')],
+    [
+      dispatch('c1', 'tA', at(35), at(100, 500), { status: 'failed', workerState: 'failed', ...ws('/work/one') }),
+      dispatch('c2', 'tA', at(100), at(200), { retryOf: 'c1', ...ws('/work/two') }),
+      // A follow-up that records no workspace keeps the one before it.
+      dispatch('c3', 'tF', at(300), at(360), { followUpOf: 'c2', workspace: null }),
+      dispatch('b1', 'tB', at(40), null)
+    ]
+  )
+  const lanes = buildGraph(snapshot, {}, VIEW).lanes
+  assert.deepEqual(
+    lanes.map((lane) => [lane.id, lane.workspace?.id ?? null]),
+    [
+      [COORDINATOR, null],
+      ['tA', 'proj-a::/work/two'],
+      ['tB', null]
+    ]
+  )
+})

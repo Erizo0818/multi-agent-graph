@@ -3,6 +3,7 @@ import {
   focusOf,
   hostKey,
   isRowSettled,
+  lastSegment,
   pathKey,
   pickRun,
   placeRun,
@@ -10,6 +11,7 @@ import {
   projectOf,
   runsInProject,
   shownProject,
+  workspaceLabel,
   workspaceRefOf,
   type Catalog,
   type RunPlace
@@ -139,4 +141,29 @@ test('the selected Run stays while it is shown; else the newest shown Run is sel
   assert.equal(pickRun(null, [run('r-old', true), run('r-1')]), 'r-1')
   assert.equal(pickRun(null, [run('r-old', true)]), 'r-old')
   assert.equal(pickRun('r-2', []), null)
+})
+
+test('a worker workspace is named from workspace.list, else from the last folder of its path', () => {
+  const listed = catalog.workspaces
+  // By id; a worktree id keeps the path it names.
+  assert.deepEqual(workspaceLabel(ref('proj-n::/work/notes'), listed), { name: 'notes', path: '/work/notes', host: null })
+  // A listed workspace under another id: by host and path.
+  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/alpha-fix/'), listed), { name: 'fix', path: '/work/trees/alpha-fix/', host: null })
+  // Not listed: the last folder of the path, in its own case.
+  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/copy-review/'), listed), { name: 'copy-review', path: '/work/trees/copy-review/', host: null })
+  assert.deepEqual(workspaceLabel(ref('proj-a::/work/trees/copy-review'), []), { name: 'copy-review', path: '/work/trees/copy-review', host: null })
+  assert.deepEqual(workspaceLabel(ref('proj-w::C:\\Work\\Other\\'), []), { name: 'Other', path: 'C:\\Work\\Other\\', host: null })
+  // A project-group folder has no path in its id: only the list names it.
+  assert.deepEqual(workspaceLabel(ref('folder:group-1'), listed), { name: 'scratch', path: '/work/scratch', host: null })
+  assert.equal(workspaceLabel(ref('folder:group-2'), listed), null)
+  // A remote worker: the same host matches, and the label names the host.
+  assert.deepEqual(workspaceLabel(ref('proj-r::/home/dev/remote', 'dev box'), listed), { name: 'main', path: '/home/dev/remote', host: 'dev box' })
+  // The same path on this machine is another workspace.
+  assert.deepEqual(workspaceLabel(ref('proj-r::/home/dev/remote'), listed), { name: 'remote', path: '/home/dev/remote', host: null })
+  // A listed workspace with no name falls back to the path.
+  assert.deepEqual(workspaceLabel(ref('w1'), [{ id: 'w1', name: '', path: '/work/unnamed', hostId: null }]), { name: 'unnamed', path: '/work/unnamed', host: null })
+  assert.equal(workspaceLabel(ref('proj-a::'), []), null)
+  assert.equal(workspaceLabel(null, listed), null)
+  assert.equal(lastSegment('/'), null)
+  assert.equal(lastSegment(null), null)
 })

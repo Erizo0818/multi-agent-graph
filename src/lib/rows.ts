@@ -12,6 +12,7 @@ import {
   type StepsResult,
   type TaskInfo
 } from './model'
+import type { WorkspaceRef } from './projects'
 import { formatDuration } from './time'
 
 export const COORDINATOR = 'coordinator'
@@ -39,6 +40,8 @@ export type Lane = {
   color: string
   hidden: boolean
   status: NodeStatus
+  /** The workspace of the lane's newest dispatch that records one: a retry or follow-up may move. */
+  workspace: WorkspaceRef | null
 }
 
 export type RowKind = 'start' | 'dispatch' | 'merge' | 'wait' | 'round' | 'step' | 'gap'
@@ -196,7 +199,8 @@ export function buildGraph(
       tag: tags[index],
       color: LANE_COLORS[index % LANE_COLORS.length],
       hidden: hidden.has(lane.id),
-      status: dispatchStatus(rounds[rounds.length - 1])
+      status: dispatchStatus(rounds[rounds.length - 1]),
+      workspace: [...rounds].reverse().find((round) => round.workspace)?.workspace ?? null
     }
   })
   const laneById = new Map<string, Lane>(workerLanes.map((lane) => [lane.id, lane]))
@@ -391,7 +395,8 @@ export function buildGraph(
     tag: '',
     color: COORDINATOR_COLOR,
     hidden: false,
-    status: liveDispatches.length ? 'waiting' : 'done'
+    status: liveDispatches.length ? 'waiting' : 'done',
+    workspace: null
   }
   return {
     lanes: [coordinator, ...workerLanes],

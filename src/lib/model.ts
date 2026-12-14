@@ -1,4 +1,5 @@
 // The data the worker hands to the panel, and the status rules both sides share.
+import type { WorkspaceRef } from './projects'
 import type { Step } from './steps'
 
 export type RunInfo = {
@@ -46,6 +47,8 @@ export type DispatchInfo = {
   sessionId: string | null
   /** The worker's workspace folder; tool arguments are shown relative to it. */
   root: string | null
+  /** The workspace the worker ran in, as `worker-list` records it. Missing in a snapshot cached by an older panel. */
+  workspace?: WorkspaceRef | null
   progressNote: string | null
   failure: string | null
   reportSubject: string | null

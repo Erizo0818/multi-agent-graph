@@ -62,6 +62,12 @@ test('dispatches: the list row gives the states, worker-show gives the times', (
   assert.equal(dispatch.dispatchedAt, Date.UTC(2026, 11, 13, 20, 44, 14))
   assert.equal(dispatch.completedAt, Date.UTC(2026, 11, 13, 20, 48, 25, 401))
   assert.equal(dispatch.root, '/work/app')
+  assert.deepEqual(normalizeDispatch({ ...ROW, projection: { workspace: { id: 'proj-a::/work/b' }, host: { kind: 'local', id: 'local' } } }, SHOW).workspace, {
+    id: 'proj-a::/work/b',
+    host: 'local'
+  })
+  // A row with no workspace: the worker's worktree, on an unnamed host.
+  assert.deepEqual(normalizeDispatch({ ...ROW, projection: {} }, SHOW).workspace, { id: 'wt1::/work/app', host: null })
   assert.equal(dispatch.agent, 'antigravity')
   assert.equal(dispatch.model, null)
   assert.equal(dispatch.effort, null)

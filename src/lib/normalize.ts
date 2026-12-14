@@ -1,5 +1,6 @@
 // Maps the raw records of `orca orchestration … --full --json` to the plugin's own model.
 import type { DispatchInfo, RunInfo, TaskInfo } from './model'
+import { workspaceRefOf } from './projects'
 import type { TranscriptMessage } from './steps'
 import { parseTime } from './time'
 
@@ -123,6 +124,7 @@ export function normalizeDispatch(rawRow: unknown, rawShow: unknown, subject: st
     paneKey,
     sessionId: sessionOf(paneKey) ?? sessionOf(resource.endpointIncarnation),
     root: worktree.includes('::') ? worktree.slice(worktree.indexOf('::') + 2) : null,
+    workspace: workspaceRefOf(row) ?? (worktree ? { id: worktree, host: null } : null),
     progressNote: text(dispatch.progressNote),
     failure: text(dispatch.lastFailure) ?? text(dispatch.terminationReason) ?? text(worker.lastError),
     reportSubject: subject

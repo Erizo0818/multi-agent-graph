@@ -119,6 +119,36 @@ export function projectEntries(catalog: Catalog): ProjectEntry[] {
   return [...entries.values()]
 }
 
+/** What the Workers menu needs of a `workspace.list` row. */
+export type WorkspaceEntry = Pick<Catalog['workspaces'][number], 'id' | 'name' | 'path' | 'hostId'>
+
+/** How the Workers menu names a worker's workspace. `host` is null on this machine. */
+export type WorkspaceLabel = { name: string; path: string | null; host: string | null }
+
+/** The last folder of a path, as written. */
+export function lastSegment(path: string | null): string | null {
+  const parts = (path ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts.length ? parts[parts.length - 1] : null
+}
+
+/**
+ * A worker's workspace for the Workers menu, or null when it has no name. The name is the one in
+ * `workspace.list` (by id, then by host and path); without it, the last folder of the path in a
+ * worktree id `<projectId>::<path>`. A `folder:` id has no path, so only the list can name it.
+ */
+export function workspaceLabel(ref: WorkspaceRef | null, workspaces: readonly WorkspaceEntry[]): WorkspaceLabel | null {
+  if (!ref) return null
+  const at = ref.id.indexOf(SEPARATOR)
+  const ownPath = at > 0 && ref.id.length > at + SEPARATOR.length ? ref.id.slice(at + SEPARATOR.length) : null
+  const host = hostKey(ref.host)
+  const listed =
+    workspaces.find((row) => row.id === ref.id) ??
+    (ownPath ? workspaces.find((row) => pathKey(row.path) === pathKey(ownPath) && hostKey(row.hostId) === host) : undefined)
+  const path = ownPath ?? (listed?.path || null)
+  const name = listed?.name || lastSegment(path)
+  return name ? { name, path, host: host === 'local' ? null : host } : null
+}
+
 /** The project of the focused workspace, named by the id `workspace.readContext` gives it. */
 export function focusOf(workspaceId: string | null | undefined, catalog: Catalog): string | null {
   return workspaceId ? projectOf({ id: workspaceId, host: null }, catalog) : null
