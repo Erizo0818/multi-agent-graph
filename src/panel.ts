@@ -321,9 +321,10 @@ function chooseProject(choice: string): void {
 function setView(patch: Partial<ViewState>): void {
   view = normalizeView({ ...view, ...patch, rev: Date.now() })
   cacheWrite('view', { ...view, menu: null })
-  clearTimeout(saveTimer)
-  // Why: the menu is not worth a storage write, and a reloaded panel should not reopen it.
+  // Why: the menu is not worth a storage write, and a reloaded panel should not reopen it. Closing
+  // the menu must not drop a choice whose write is still waiting.
   if (!('menu' in patch) || Object.keys(patch).length > 1) {
+    clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void orca.storage.set(VIEW_KEY, { ...view, menu: null }).catch(() => undefined), 400)
   }
   render()
