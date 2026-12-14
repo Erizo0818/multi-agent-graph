@@ -1,5 +1,5 @@
 // Which line pieces each row draws, per lane. Rows are in time order here, oldest first. The
-// panel draws them the other way round, newest at the top (see `drawOrder`).
+// panel may draw them the other way round, newest at the top (see ./direction).
 import { COORDINATOR, type GraphRow, type Lane } from './rows'
 
 export type SegmentType =
@@ -17,15 +17,6 @@ export type SegmentType =
 export type Segment = { lane: string; column: number; type: SegmentType; active: boolean }
 
 export type RowLayout = { segments: Segment[]; nodeColumn: number }
-
-/**
- * The order in which rows are drawn: the newest at the top, as in Git Graph. Everything else
- * keeps time order. Turned over, an expanded round has its steps above it with the newest step
- * first, and the note about steps that could not be read lies under the oldest step.
- */
-export function drawOrder<T>(inTimeOrder: T[]): T[] {
-  return [...inTimeOrder].reverse()
-}
 
 /** `rows` are in time order. `lanes` are the visible lanes in column order, coordinator first. */
 export function layoutRows(rows: GraphRow[], lanes: Lane[], runningLanes: string[] = []): RowLayout[] {

@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { drawOrder, layoutRows } from './layout'
+import { drawnAs, drawOrder } from './direction'
+import { layoutRows } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
 import { buildGraph, COORDINATOR, laneTags, shortName, type ViewOptions } from './rows'
 import type { Step, StepLabel } from './steps'
@@ -328,7 +329,7 @@ test('line pieces: the coordinator runs from the first row to the last, workers 
   assert.ok(layouts.every((layout) => layout.segments.every((segment) => !segment.active)))
 })
 
-test('drawn from the bottom up: the newest row first, steps above their round, the missing-steps note under them', () => {
+test('turned up: the newest row first, steps above their round, the missing-steps note under them', () => {
   const snapshot = snapshotOf(
     [task('tA', '审查 A'), task('tB', '审查 B', [], 'dispatched')],
     [dispatch('cB', 'tB', at(35), null), dispatch('cA', 'tA', at(35), at(80))]
@@ -348,7 +349,8 @@ test('drawn from the bottom up: the newest row first, steps above their round, t
     'step b3',
     'wait 等待 B 的报告'
   ])
-  assert.deepEqual(drawOrder(inTimeOrder), [
+  assert.deepEqual(drawOrder(inTimeOrder, 'down'), inTimeOrder)
+  assert.deepEqual(drawOrder(inTimeOrder, 'up'), [
     'wait 等待 B 的报告',
     'step b3',
     'merge 收到 A 的报告',
@@ -363,8 +365,18 @@ test('drawn from the bottom up: the newest row first, steps above their round, t
   // The line pieces keep their meaning: a fork leaves toward later rows, which are drawn above it.
   const layouts = layoutRows(graph.rows, graph.lanes, graph.runningLanes)
   const piece = (lane: string) => (layout: (typeof layouts)[number]): string => layout.segments.find((segment) => segment.lane === lane)?.type ?? '-'
-  assert.deepEqual(drawOrder(layouts).map(piece(COORDINATOR)), ['end', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'start'])
-  assert.deepEqual(drawOrder(layouts).map(piece('tA')), ['-', '-', 'merge', 'through', 'through', 'through', 'through', 'through', 'fork', '-'])
+  assert.deepEqual(drawOrder(layouts, 'up').map(piece(COORDINATOR)), ['end', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'start'])
+  assert.deepEqual(drawOrder(layouts, 'up').map(piece('tA')), ['-', '-', 'merge', 'through', 'through', 'through', 'through', 'through', 'fork', '-'])
+  // Their shapes turn over with the rows: from the top of the panel, each lane reads the same either way.
+  const shapes = (dir: 'down' | 'up', lane: string): string[] =>
+    drawOrder(layouts, dir).map((layout) => {
+      const type = layout.segments.find((segment) => segment.lane === lane)?.type
+      return type ? drawnAs(type, dir) : '-'
+    })
+  assert.deepEqual(shapes('down', COORDINATOR), ['start', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'end'])
+  assert.deepEqual(shapes('up', COORDINATOR), shapes('down', COORDINATOR))
+  assert.deepEqual(shapes('down', 'tA'), ['-', 'fork', 'through', 'through', 'through', 'through', 'through', 'merge', '-', '-'])
+  assert.deepEqual(shapes('up', 'tA'), ['-', '-', 'fork', 'through', 'through', 'through', 'through', 'through', 'merge', '-'])
   assert.deepEqual(inTimeOrder, graph.rows.map((row) => `${row.kind} ${row.label}`))
 })
 

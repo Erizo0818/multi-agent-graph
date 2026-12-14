@@ -286,8 +286,14 @@
         border-right-width: 0;
         border-left: 5px solid var(--mut);
       }
-      /* Points up: the steps of an expanded round are drawn above it. */
+      /* Points to where the steps of an expanded round are drawn: below it, or above it when the graph runs up. */
       .fold.open {
+        margin: 3px 0 0 0;
+        border: 4px solid transparent;
+        border-bottom-width: 0;
+        border-top: 5px solid var(--mut);
+      }
+      [data-dir='up'] .fold.open {
         margin: 0 0 3px 0;
         border: 4px solid transparent;
         border-top-width: 0;
@@ -405,12 +411,15 @@
         r: 8px;
         opacity: 0.3;
       }
-      /* A running line carries small dots that move up it, the way time runs in the graph. */
+      /* A running line carries small dots that move along it, the way time runs in the graph. */
       .g .flow {
         stroke: #fff;
         stroke-opacity: 0.85;
         stroke-linecap: round;
         stroke-dasharray: 0.1 12.9;
+        stroke-dashoffset: calc(var(--beat, 0) * -2.6px);
+      }
+      [data-dir='up'] .g .flow {
         stroke-dashoffset: calc(var(--beat, 0) * 2.6px);
       }
       @keyframes spin {

@@ -4,8 +4,9 @@
 // A running Run is followed through `agent.status.changed` events: each burst of events triggers
 // one read. Only the steps of an expanded, running worker are read on a timer. When events cannot
 // be had, or `view.live` says so, the panel polls instead.
+import { atNewestEnd, drawnAs, drawOrder, newestScrollTop } from './lib/direction'
 import { errorText, resolveLang, TEXT, type Lang } from './lib/i18n'
-import { drawOrder, layoutRows, type RowLayout } from './lib/layout'
+import { layoutRows, type RowLayout } from './lib/layout'
 import {
   FOLLOW_UP_MAX,
   FOLLOW_UP_MS,
@@ -25,7 +26,7 @@ import {
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
 import { buildGraph, COORDINATOR, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
-import { normalizeView, toggled, VIEW_KEY, type LiveMode, type ViewState } from './lib/view'
+import { normalizeView, toggled, VIEW_KEY, type Direction, type LiveMode, type ViewState } from './lib/view'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const MID = 13
@@ -144,10 +145,17 @@ let menuKey = ''
 const rowNodes = new Map<string, HTMLElement>()
 /** A row and how far its top is below the top of the scroll box. */
 type Place = { key: string; top: number }
-/** The row the user clicked while scrolled down. It keeps its place until the user scrolls. */
+/**
+ * The view stays at the newest end of the graph: the bottom when time runs down, the top when it
+ * runs up. Only the user's own scrolling changes this, so new rows cannot end it.
+ */
+let following = true
+/** The row the user clicked away from the newest end. It keeps its place until the user scrolls. */
 let pinnedKey: string | null = null
+/** A place, the Run it is in, and the direction the graph ran in when it was taken. */
+type SavedPlace = Place & { runId: string; dir: Direction }
 /** Where the view was when the panel was last hidden, until it is applied or the user scrolls. */
-let savedPlace: (Place & { runId: string }) | null = null
+let savedPlace: SavedPlace | null = null
 /** The position the script set last, to tell its own scrolling from the user's. */
 let ownScrollTop = -1
 const pendingSteps = new Set<string>()
@@ -588,16 +596,16 @@ function drawCell(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, 
   for (const segment of [...layout.segments].sort((a, b) => b.column - a.column)) {
     const at = x(segment.column)
     const color = lanes[segment.column]?.color ?? 'currentColor'
-    // Why: later rows are drawn above, so a line that goes on in time leaves through the top.
-    if (segment.type === 'through') vertical(at, 0, '100%', color, segment.active)
-    else if (segment.type === 'start') vertical(at, 0, MID, color, segment.active)
-    else if (segment.type === 'end') vertical(at, MID, '100%', color, segment.active)
-    else if (segment.type === 'fork') {
-      canvas.appendChild(svg('path', { d: `M${origin} ${MID}H${at - CURVE}Q${at} ${MID} ${at} ${MID - CURVE}`, stroke: color }))
-      vertical(at, 0, MID - CURVE, color, segment.active)
-    } else {
+    const shape = drawnAs(segment.type, view.dir)
+    if (shape === 'through') vertical(at, 0, '100%', color, segment.active)
+    else if (shape === 'start') vertical(at, MID, '100%', color, segment.active)
+    else if (shape === 'end') vertical(at, 0, MID, color, segment.active)
+    else if (shape === 'fork') {
+      canvas.appendChild(svg('path', { d: `M${origin} ${MID}H${at - CURVE}Q${at} ${MID} ${at} ${MID + CURVE}`, stroke: color }))
       vertical(at, MID + CURVE, '100%', color, segment.active)
-      canvas.appendChild(svg('path', { d: `M${at} ${MID + CURVE}Q${at} ${MID} ${at - CURVE} ${MID}H${origin}`, stroke: color }))
+    } else {
+      vertical(at, 0, MID - CURVE, color, segment.active)
+      canvas.appendChild(svg('path', { d: `M${at} ${MID - CURVE}Q${at} ${MID} ${at - CURVE} ${MID}H${origin}`, stroke: color }))
     }
   }
   const cx = x(layout.nodeColumn)
@@ -678,9 +686,17 @@ function setScroll(top: number): void {
   ownScrollTop = scroller.scrollTop
 }
 
-/** The first row in view, or null at the top of the graph, where the view follows the newest row. */
+function atNewest(): boolean {
+  return atNewestEnd(view.dir, scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight)
+}
+
+function toNewest(): void {
+  setScroll(newestScrollTop(view.dir, scroller.scrollHeight, scroller.clientHeight))
+}
+
+/** The first row in view, or null while the view follows the newest row. */
 function placeInView(): Place | null {
-  if (scroller.scrollTop <= 0) return null
+  if (following) return null
   for (const [key, node] of rowNodes) {
     const top = topInView(node)
     if (top + node.offsetHeight > 0) return { key, top }
@@ -690,11 +706,12 @@ function placeInView(): Place | null {
 
 /**
  * Rows that must not move when the graph is drawn again, the most wanted first: the row the user
- * clicked, then the rows in view. New rows come in at the top, so without this the rows a user
- * is reading further down would jump. Empty at the top of the graph.
+ * clicked, then the rows in view. Rows come and go above the ones a user is reading, as new rows
+ * of a graph that runs up or as steps of an expanded round, and would make them jump. Empty while
+ * the view follows the newest row.
  */
 function placesToHold(): Place[] {
-  if (scroller.scrollTop <= 0) return []
+  if (following) return []
   const places: Place[] = []
   const pinned = pinnedKey ? rowNodes.get(pinnedKey) : undefined
   if (pinnedKey && pinned) places.push({ key: pinnedKey, top: topInView(pinned) })
@@ -718,20 +735,35 @@ function restorePlace(places: Place[]): void {
 }
 
 function rememberPlace(): void {
+  // Why: until the saved place is applied or dropped, the script's own scrolling must not replace it.
+  if (savedPlace) return
   const runId = currentRunId()
   const place = placeInView()
-  cacheWrite('scroll', runId && place ? { ...place, runId } : null)
+  cacheWrite('scroll', runId && place ? { ...place, runId, dir: view.dir } : null)
 }
 
+/**
+ * The place from before the panel was hidden is for the first draws only. Its row can come late,
+ * with the steps of a running worker, and must not move the view under a user who has acted.
+ */
+function dropSavedPlace(): void {
+  if (!savedPlace) return
+  savedPlace = null
+  rememberPlace()
+}
+
+/** Lets go of every held place. The next draw puts the view at the newest end. */
 function scrollToNewest(): void {
+  following = true
   pinnedKey = null
   savedPlace = null
   cacheWrite('scroll', null)
-  setScroll(0)
+  toNewest()
 }
 
 function renderGraph(): void {
   const runId = currentRunId()
+  graphRoot.dataset.dir = view.dir
   if (!graph) {
     drawnKey = ''
     rowNodes.clear()
@@ -748,7 +780,7 @@ function renderGraph(): void {
   const lanes = graph.lanes.filter((lane) => !lane.hidden)
   // Why: the running time in `meta` changes every few seconds. It is left out of the key and
   // written in place, so the rows keep keyboard focus and a click that is under way.
-  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true } : row)), lanes, graph.runningLanes])
+  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true } : row)), lanes, graph.runningLanes, view.dir])
   if (key === drawnKey) {
     for (const row of graph.rows) {
       if (!row.meta) continue
@@ -761,18 +793,25 @@ function renderGraph(): void {
   const layouts = layoutRows(graph.rows, lanes, graph.runningLanes)
   const gap = laneGap(lanes.length)
   const width = 18 + (lanes.length - 1) * gap
+  // Why: the user's scrolling counts from the moment it happens, not from when its event arrives.
+  if (ownScrollTop >= 0 && Math.abs(scroller.scrollTop - ownScrollTop) >= 1) following = atNewest()
   const held = placesToHold()
   rowNodes.clear()
-  const nodes: HTMLElement[] = drawOrder(graph.rows.map((row, index) => ({ row, layout: layouts[index] }))).map(({ row, layout }) => {
+  const drawn = drawOrder(graph.rows.map((row, index) => ({ row, layout: layouts[index] })), view.dir)
+  const nodes: HTMLElement[] = drawn.map(({ row, layout }) => {
     const node = drawRow(row, layout, lanes, gap, width)
     rowNodes.set(row.key, node)
     return node
   })
   if (graph.lanes.length === 1) nodes.push(el('div', 'empty', text.noDispatch))
   graphRoot.replaceChildren(...nodes)
-  if (savedPlace && savedPlace.runId === runId && rowNodes.has(savedPlace.key)) {
+  // Why: a place taken while the graph ran the other way is a place in another picture.
+  if (savedPlace && savedPlace.runId === runId && savedPlace.dir === view.dir && rowNodes.has(savedPlace.key)) {
     restorePlace([savedPlace])
     savedPlace = null
+    following = atNewest()
+  } else if (following) {
+    toNewest()
   } else {
     restorePlace(held)
   }
@@ -955,9 +994,9 @@ function render(): void {
 function activate(target: EventTarget | null): void {
   const row = (target as HTMLElement | null)?.closest<HTMLElement>('.row.click')
   if (!row) return
-  // Why: steps open above their round. Scrolled down, the clicked row keeps its place and the
-  // steps grow upward from it. At the top the view stays there, on the newest step.
-  pinnedKey = scroller.scrollTop > 0 ? (row.dataset.key ?? null) : null
+  // Why: away from the newest end the clicked row keeps its place, and its steps grow from it:
+  // downward, or upward in a graph that runs up. At the newest end the view stays there.
+  pinnedKey = following ? null : (row.dataset.key ?? null)
   if (row.dataset.expand) {
     const dispatchId = row.dataset.expand
     if ('error' in (steps[dispatchId] ?? {})) delete steps[dispatchId]
@@ -980,14 +1019,12 @@ workersPick.onclick = () => setView({ menu: view.menu === 'workers' ? null : 'wo
 detailBox.onchange = () => setView({ detail: detailBox.checked })
 refreshButton.onclick = () => void enqueue(refreshAll)
 document.addEventListener('pointerdown', (event) => {
-  // Why: the place from before the panel was hidden is for the first draws only. Its row can
-  // come late, with the steps of a running worker, and must not move the view under the user.
-  savedPlace = null
+  dropSavedPlace()
   const target = event.target as HTMLElement
   if (view.menu !== null && !target.closest('#menu, .pick')) setView({ menu: null })
 })
 document.addEventListener('keydown', (event) => {
-  savedPlace = null
+  dropSavedPlace()
   if (event.key === 'Escape' && view.menu !== null) setView({ menu: null })
 })
 
@@ -1000,7 +1037,13 @@ scroller.addEventListener('scroll', () => {
   ownScrollTop = -1
   pinnedKey = null
   savedPlace = null
+  following = atNewest()
 })
+// Why: the bottom is not a fixed place. When the panel gets shorter, the newest rows of a graph
+// that runs down would slip out of view.
+new ResizeObserver(() => {
+  if (following) toNewest()
+}).observe(scroller)
 
 /** Takes over a view that was written elsewhere (the worker's `view.set`), when it is newer. */
 async function adoptStoredView(): Promise<void> {
@@ -1008,10 +1051,11 @@ async function adoptStoredView(): Promise<void> {
   if (stored.rev <= view.rev) return
   const runChanged = stored.runId !== view.runId
   const modeChanged = stored.live !== view.live
+  const turned = stored.dir !== view.dir
   view = stored
   cacheWrite('view', { ...view, menu: null })
   if (modeChanged) applyMode()
-  if (runChanged) scrollToNewest()
+  if (runChanged || turned) scrollToNewest()
   render()
   if (runChanged) void enqueue(() => loadRun('load'))
 }
@@ -1023,7 +1067,7 @@ orca.storage.onDidChange(({ key }) => {
 // First paint from the cache, then the stored view and fresh data.
 const firstRun = currentRunId()
 snapshot = firstRun ? cacheRead<RunSnapshot>(`snap:${firstRun}`) : null
-savedPlace = cacheRead<Place & { runId: string }>('scroll')
+savedPlace = cacheRead<SavedPlace>('scroll')
 render()
 void adoptStoredView()
 void enqueue(start)
