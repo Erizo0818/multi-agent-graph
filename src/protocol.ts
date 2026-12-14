@@ -56,8 +56,8 @@ declare module 'orca' {
     /** Merges the given fields into the stored view; an open panel redraws. */
     'view.set': { input: Partial<ViewState>; output: ViewState }
     /**
-     * The rows the panel would draw for a Run, as text, oldest first (the panel draws the newest
-     * at the top). `lang` is `zh` when left out: the worker cannot see Orca's UI language.
+     * The rows the panel would draw for a Run, as text, oldest first whichever way the panel
+     * draws them. `lang` is `zh` when left out: the worker cannot see Orca's UI language.
      */
     'run.rows': {
       input: { runId: string; hidden?: string[]; expanded?: string[]; detail?: boolean; lang?: Lang }
