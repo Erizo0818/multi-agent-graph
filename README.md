@@ -1,47 +1,49 @@
 # MAG (Multi-Agent Graph)
 
-MAG 是一个 Orca 插件。它在右侧栏用一张竖向的图显示一次编排（Run）：协调者在最左一列，每个 worker 一列，行按时间排序。时间默认向下：最早的在最上面，最新的在最下面，和聊天记录的顺序一致。也可以改成向上，像 Git Graph 那样最新的在最上面。
+English | [简体中文](README.zh-CN.md)
 
-## 安装
+MAG is an Orca plugin. It shows one orchestration (a Run) as a vertical graph in Orca's right sidebar. The coordinator is the leftmost column, each worker has its own column, and the rows are in time order. By default, time runs down: the oldest row is at the top and the newest at the bottom, the same order as a chat. You can turn it up, so that the newest row is at the top, as in Git Graph.
 
-### 需要什么
+## Install
 
-- macOS。插件只在 macOS 上验证过。Linux 和 Windows 现在不支持：插件按命令名 `orca` 和 macOS 的安装路径找 Orca 的命令行，在 Linux 上 `orca` 可能是系统的读屏软件。
-- Orca 1.4.308 或更新。这是验证过的版本。
-- Orca 的命令行能找到。插件依次试 `orca`、`/opt/homebrew/bin/orca`、`/usr/local/bin/orca` 和 `/Applications/Orca.app/Contents/Resources/bin/orca`。Orca 装在「应用程序」文件夹里就可以。
-- Orca 的插件功能开着。关着时先执行 `orca plugin system on`。
+### Requirements
 
-### 安装步骤
+- macOS. The plugin is tested only on macOS. Linux and Windows are not supported yet: the plugin looks for the Orca CLI by the command name `orca` and by the macOS install paths. On Linux, `orca` can be the system screen reader.
+- Orca 1.4.308 or newer. This is the tested version.
+- The Orca CLI must be found. The plugin tries `orca`, `/opt/homebrew/bin/orca`, `/usr/local/bin/orca` and `/Applications/Orca.app/Contents/Resources/bin/orca`, in this order. Orca in the Applications folder is enough.
+- Orca plugins must be on. If they are off, run `orca plugin system on` first.
 
-1. 在终端里执行：
+### Steps
+
+1. Run this in a terminal:
 
    ```sh
    orca plugin install Erizo0818/multi-agent-graph
    ```
 
-   这一次 Orca 不安装。它列出插件要的访问，并给出一个指纹（`ap1-` 开头）：
+   This first time, Orca does not install anything. It lists the access that the plugin asks for, and gives a fingerprint that starts with `ap1-`. The plugin asks to:
 
-   - 在单独的 Node.js 进程里运行插件自己的代码，有你的用户账户在这台机器上的权限。
-   - 在插件自己的存储文件夹里存数据。
-   - 在 agent 状态变化时收到通知。
+   - Run its own code in a separate Node.js process, with the permissions of your user account on this machine.
+   - Store data in its own storage folder.
+   - Get a notice when the status of an agent changes.
 
-   插件用这些权限只做三件事：执行只读的 `orca orchestration` 命令、记住面板的设置、跟着 agent 的状态刷新。它不联网，也不改编排的状态。
+   The plugin uses this access for three things only: it runs read-only `orca orchestration` commands, it remembers the panel settings, and it refreshes when the status of an agent changes. It does not use the network, and it does not change the state of an orchestration.
 
-2. 确认可以信任后，带上指纹再执行一次：
+2. When you trust the plugin, run the command again with the fingerprint:
 
    ```sh
-   orca plugin install Erizo0818/multi-agent-graph --approve <指纹>
+   orca plugin install Erizo0818/multi-agent-graph --approve <fingerprint>
    ```
 
-   指纹只对这个版本的这些文件有效。
+   The fingerprint is valid only for these files of this version.
 
-不写版本时，Orca 安装最新的版本标签（`vX.Y.Z`）。指定版本：
+Without a version, Orca installs the newest version tag (`vX.Y.Z`). To install a given version:
 
 ```sh
 orca plugin install Erizo0818/multi-agent-graph@v0.1.0
 ```
 
-装好后插件的 key 是 `erizo0818.mag`。更新和卸载：
+After the install, the plugin key is `erizo0818.mag`. To update and to uninstall:
 
 ```sh
 orca plugin update erizo0818.mag
@@ -51,141 +53,146 @@ orca plugin update erizo0818.mag
 orca plugin uninstall erizo0818.mag
 ```
 
-新版本的文件不同，所以更新时 Orca 会再要一次批准，做法和安装一样。
+A new version has different files. So on an update, Orca asks for approval again, the same way as on the install.
 
-## 使用
+## Use
 
-1. 打开 Orca 右侧栏的 MAG 面板，图标是一个机器人。也可以执行 `orca plugin open erizo0818.mag`。
-2. 面板显示最新的一次编排。还没有编排时，面板写「还没有编排 Run」。编排由 Orca 的协调者 agent 创建，比如让一个 agent 用 Orca 的 orchestration 技能把工作分给几个 worker。
-3. Run 在运行时，图会跟着更新，不用手动刷新。
-4. 点 worker 的节点看它的步骤，点一个步骤看工具调用。图上各部分的含义见下一节。
-5. 箭头按钮切换时间方向，Workers 下拉框选显示哪些 worker。面板的语言跟随 Orca 的界面语言。
+1. Open the MAG panel in Orca's right sidebar. Its icon is a robot. You can also run `orca plugin open erizo0818.mag`.
+2. The panel shows the newest orchestration. When there is none yet, the panel says "No orchestration Run yet". An Orca coordinator agent makes an orchestration, for example when you ask an agent to use Orca's orchestration skill to split work across a few workers.
+3. While a Run is running, the graph updates by itself. You do not need to refresh it.
+4. Click the node of a worker to see its steps. Click a step to see its tool calls. The next section tells what each part of the graph means.
+5. The arrow button turns the time direction. The Workers menu selects the workers to show. The panel language follows the interface language of Orca.
 
-下面「方向」和「语言」两节里的命令用的是 `orca plugin dev request local.mag`，它针对的是开发时加载的插件（见「开发」）。装好的插件用按钮切换方向，语言跟随 Orca。
+The commands in "Direction" and "Language" below use `orca plugin dev request local.mag`. These commands act on a plugin that is loaded for development (see "Development"). For an installed plugin, use the arrow button to turn the direction; the language follows Orca.
 
-## 图上有什么
+## What the graph shows
 
-- 线的颜色表示 worker。节点的颜色表示状态：运行中蓝色，完成绿色，失败红色，受阻琥珀色，等待青色，已停止灰色虚线。
-- 「创建 Run」在最早的一端。Run 在运行时，最新的一行是「等待 … 的报告」。
-- 默认展开到「轮」。一次派发到一次报告是一轮，是一个节点。
-- 点 worker 的节点，展开成「步骤」。一步是一段思考加上它后面的工具调用。步骤画在这一轮的后面：时间向下时在它下面，最早的一步在上；时间向上时在它上面，最新的一步在上。
-- 面板打开时停在最新的一端，跟着最新的一行。时间向下时这一端是底部，向上时是顶部。滚开去看旧内容后，新增的行和步骤不会移动正在看的行。滚开后点一行，这一行留在原地，步骤从它展开。
-- 点一个步骤，看这一步的工具调用。`detail` 开关一次展开全部。
-- 顶部有两个下拉：Run（默认最新）和 Workers（多选，默认全部显示）。Run 右边有两个按钮：箭头按钮切换时间方向，另一个是刷新。
-- Run 在运行时，面板跟着 agent 的状态事件刷新。运行中的节点有脉冲，活动的线上有顺着时间方向流动的点。
+- The line colour tells the worker. The node colour tells the status: running is blue, done is green, failed is red, blocked is amber, waiting is cyan, and stopped is a grey dashed circle.
+- "Run created" is at the oldest end. While a Run is running, the newest row is "Waiting for …".
+- By default, the graph shows rounds. A round goes from one dispatch to one report, and it is one node.
+- A dispatch row in the coordinator column names the agent, model and effort of each worker, for example "Dispatch D, E (codex · gpt-6.3-astra · high)". Workers with the same three values share one bracket, and a semicolon separates the groups. The panel leaves out each value that Orca did not record, so an older dispatch can show only the agent.
+- The Workers menu shows the agents of each worker in grey, after its tag. When a worker used more than one agent, the menu lists them in the order they ran.
+- The title of a round has a tooltip with the agent, model, effort and status.
+- Click the node of a worker to expand it into steps. A step is a stretch of thinking and the tool calls after it. The steps are on the later side of their round: below it when time runs down, with the oldest step first; above it when time runs up, with the newest step first.
+- When the panel opens, it stays at the newest end and follows the newest row. This end is the bottom when time runs down, and the top when time runs up. After you scroll away to read older rows, new rows and steps do not move the row that you read. If you click a row after you scroll away, that row stays in place and its steps expand from it.
+- Click a step to see its tool calls. The `detail` switch expands all of them at once.
+- At the top are two menus: Run (the newest by default) and Workers (more than one choice, all shown by default). To the right of Run are two buttons: the arrow button turns the time direction, and the other button refreshes.
+- While a Run is running, the panel refreshes on agent status events. Running nodes pulse, and dots move along the active lines in the direction of time.
 
-## 方向
+## Direction
 
-箭头按钮在刷新按钮的左边。箭头指着时间的方向，点一下换方向。换方向后，选中的 Run、展开的轮和打开的步骤都保留，视图回到最新的一端。
+The arrow button is to the left of the refresh button. The arrow points in the direction of time. Click it to turn the direction. The selected Run, the expanded rounds and the open steps stay, and the view goes back to the newest end.
 
-也可以用命令改：
+You can also change it with a command:
 
 ```sh
 orca plugin dev request local.mag view.set --data '{"dir":"up"}'
 ```
 
-`dir` 取 `down`（默认）或 `up`。`down` 是最新的在底部，`up` 是最新的在顶部。别的值按 `down`。方向只改变画法：行的 key、泳道的顺序和颜色、`run.rows` 的输出都不变。
+`dir` is `down` (the default) or `up`. `down` puts the newest row at the bottom, and `up` puts it at the top. Other values count as `down`. The direction changes only the drawing: the row keys, the lane order and colours, and the output of `run.rows` stay the same.
 
-## 窄面板
+## Narrow panel
 
-一行右边的文字是用时（或调用次数）和时钟。面板窄、泳道多时，行先省掉这些，标题至少留 84 像素，约 6 个汉字加省略号。规则按行的文字宽度定。文字宽度是面板宽度减去左边的图，再减去 22 像素的边距：
+The text on the right of a row is the duration (or the call count) and the clock. When the panel is narrow and has many lanes, a row drops these first. It keeps at least 84 pixels for the title, which is about 6 Chinese characters and an ellipsis. The rules use the text width of the row: the panel width, minus the graph on the left, minus 22 pixels of padding.
 
-| 文字宽度 | 一行显示什么 |
+| Text width | What a row shows |
 | --- | --- |
-| 275 像素及以上 | 全部，和以前一样 |
-| 218 到 275 | 有用时或调用次数的行不显示时钟。轮的时钟和它的派发行相同 |
-| 168 到 218 | 时钟同上一档。轮的用时去掉「运行中」「已取消」这类状态词，状态看节点的颜色 |
-| 168 以下 | 只显示标签、箭头和标题，不显示用时、调用次数和时钟 |
+| 275 pixels or more | Everything |
+| 218 to 275 | Rows with a duration or a call count drop the clock. A round has the same clock as its dispatch row |
+| 168 to 218 | The clock as in the tier above. The duration of a round drops the status word, such as "Running" or "Cancelled"; the node colour shows the status |
+| Less than 168 | Only the tag, the arrow and the title. No duration, call count or clock |
 
-每一档都包含上一档省掉的内容。
+Each tier also drops what the tiers above it drop.
 
-8 条泳道时，面板宽 300 是第三档，宽 260 是第四档。省掉的内容都在标题的悬停提示里：完整标题、状态和用时、时钟，轮还有 agent 和状态。文字宽度不到 116 像素时，标题也会少于 84 像素。8 条泳道时这是面板宽不到 233，14 条泳道时是不到 260。
+With 8 lanes, a panel that is 300 pixels wide is in the third tier, and one that is 260 pixels wide is in the fourth. The tooltip of the title has everything that a row drops: the full title, the status and duration, and the clock; for a round, also the agent, model, effort and status. A dispatch row has no duration, so its title gets all of the text width. When the title does not fit, the panel cuts it at the end, so the bracket with the agent goes first; the tooltip has the full row. When the text width is less than 116 pixels, the title also gets less than 84 pixels. With 8 lanes, this is a panel narrower than 233 pixels; with 14 lanes, narrower than 260 pixels.
 
-## 语言
+## Language
 
-面板有中文和英文两套文字。默认跟随 Orca 的界面语言：语言标记以 `zh` 开头时用中文，其他都用英文。Orca 的界面语言设成「跟随系统」、系统语言是英文时，面板是英文。
+The panel has Chinese and English text. By default, it follows the interface language of Orca: a language tag that starts with `zh` gives Chinese, and all other tags give English. When the interface language of Orca follows the system and the system language is English, the panel is in English.
 
-固定用一种语言：
+To keep one language:
 
 ```sh
 orca plugin dev request local.mag view.set --data '{"lang":"zh"}'
 ```
 
-`lang` 取 `auto`（默认）、`zh` 或 `en`。打开着的面板立刻换语言，已经展开的步骤也换。
+`lang` is `auto` (the default), `zh` or `en`. An open panel changes the language at once, also in the steps that are already expanded.
 
-不翻译的内容：任务标题、Run 的目标、命令、工具名、agent 自己写的文字。泳道的顺序和颜色不随语言变。
+These are not translated: task titles, the Run objective, commands, tool names, and the text that the agents write. The lane order and colours do not change with the language.
 
-## 结构
+## Structure
 
-| 文件 | 作用 |
+| File | What it does |
 | --- | --- |
-| `orca-plugin.json` | 清单。执行级别 `trusted-worker`，访问项是 `storage:own` 和 `agent:read`。 |
-| `src/worker.ts` | worker。回答面板的请求。自己不开定时器。 |
-| `src/orca-cli.ts` | 调用 `orca orchestration … --json`。只允许只读命令。 |
-| `src/run-store.ts` | 读一个 Run 的任务和派发，缓存已结束的部分。 |
-| `src/protocol.ts` | 面板和 worker 之间的请求类型。 |
-| `src/lib/` | 纯函数：时间解析、切步骤、生成行、连线布局、画图方向、事件匹配和刷新规则。测试在同一目录。 |
-| `src/lib/i18n.ts` | 全部固定文字的中英文对照表。 |
-| `src/panel.html`、`src/panel.ts` | 面板。HTML 加 SVG，没有依赖，没有构建步骤。 |
+| `orca-plugin.json` | The manifest. The execution level is `trusted-worker`, and the access is `storage:own` and `agent:read`. |
+| `src/worker.ts` | The worker. It answers the requests of the panel. It has no timer of its own. |
+| `src/orca-cli.ts` | Calls `orca orchestration … --json`. It allows only read-only commands. |
+| `src/run-store.ts` | Reads the tasks and dispatches of a Run, and caches the parts that have ended. |
+| `src/protocol.ts` | The request types between the panel and the worker. |
+| `src/lib/` | Pure functions: time parsing, steps, rows, line layout, the drawing direction, event matching and the refresh rules. The tests are in the same folder. |
+| `src/lib/i18n.ts` | The Chinese and English tables of all fixed text. |
+| `src/panel.html`, `src/panel.ts` | The panel. HTML and SVG, with no dependencies and no build step. |
 
-## 数据来源
+## Data source
 
-worker 只调用这些只读命令：`run-list`、`run-show`、`task-list`、`dispatch-show`、`inbox`、`worker-read`、`worker-show`、`worker-list`。其他命令会被 `src/orca-cli.ts` 拒绝。插件不联网，不直接读 Orca 的数据库。
+The worker calls only these read-only commands: `run-list`, `run-show`, `task-list`, `dispatch-show`, `inbox`, `worker-read`, `worker-show`, `worker-list`. `src/orca-cli.ts` refuses all other commands. The plugin does not use the network, and it does not read the Orca database directly.
 
-## 实时更新
+The agent, model and effort come from `startOptions.launch.effective` in `worker-show --full`, which is what the worker ran with. When it is empty, the panel uses `launch.requested`, which is what the dispatch asked for.
 
-MAG 不用定时器跟踪一个 Run。它订阅 Orca 的 `agent.status.changed` 事件，事件到来后读一次。
+## Live updates
 
-- 面板打开或换一个 Run 时读一次。已结束的 Run 也读：协调者可以在同一个 Run 里继续派发，Orca 不在别处标记这件事。这次读取用 1 条命令核对派发有没有增加或变化，没有就继续用缓存。
-- 收到事件后等 400 毫秒再读。上一次读取没有返回时，不发起下一次；期间来过事件，结束后再读一次。
-- 有 worker 在运行时，两次读取至少间隔 3 秒，每次只执行一条 `orca` 命令。所以事件再多，成本也不会超过每 3 秒轮询一次。
-- 没有 worker 在运行时，事件用来发现新的 Run：读一次 Run 列表，两次读取至少间隔 15 秒。Orca 里任何 agent 在工作都会发事件，所以这个间隔比较长。选中的 Run 在 15 分钟内有过活动时，再读它一次，因为协调者可能还会派发任务。
-- 停了更久的 Run 也可能被继续。有事件时每 60 秒最多核对它一次（1 条命令）。一串事件的最后一个离上次核对不到 60 秒时，到时间后补读一次。所以继续的 Run 最晚约 75 秒后跟上，前提是那之后还有 agent 事件；没有任何事件时要等手动刷新或重新打开面板。
-- 选中的 Run 在 2 分钟内有过变化时，间隔仍然是 3 秒。只剩未派发的任务、超过 2 分钟没有变化的 Run，间隔是 15 秒，每次读一条命令。
-- 事件可能比 Orca 记下变化的时间早。刚创建的派发、以及事件指向的 worker 没有变化时，2 秒后再读一次，最多连续 5 次。
-- 已结束的派发只读一次详情和步骤，之后用缓存。已结束的 Run 不重读这些，只按上面的规则核对。
-- 展开的 worker 还在运行时，每 3 秒读一次它的步骤（一条 `worker-read`）。收起或者它结束后停止。
-- 运行时间的显示每 5 秒重画一次，不执行命令。
-- 运行中节点的脉冲和线上的点由一个 300 毫秒的定时器推动，一轮 5 步，不执行命令。没有运行中的节点时定时器停止。这里不用 CSS 动画，原因见「实测」。
-- 刷新按钮重新读取全部内容，用于漏掉事件的情况。
-- 面板关闭后，订阅和定时器都结束，没有请求。
+MAG does not use a timer to follow a Run. It subscribes to the Orca event `agent.status.changed`, and reads once when an event comes.
 
-事件能对上某个派发时，`blocked` 和 `waiting` 会立刻显示成对应的颜色，不等下一次读取。
+- The panel reads once when it opens or when you select another Run. It also reads a Run that has ended: the coordinator can dispatch again in the same Run, and Orca does not mark this anywhere else. This read uses 1 command to check whether dispatches were added or changed. If not, the panel keeps its cache.
+- After an event, the panel waits 400 milliseconds and then reads. It does not start a read while the last read has not returned. If events came in the meantime, it reads once more after that.
+- While a worker is running, two reads are at least 3 seconds apart, and each read runs one `orca` command. So however many events come, the cost is not more than a poll every 3 seconds.
+- While no worker is running, the panel uses events to find new Runs: it reads the Run list, with at least 15 seconds between two reads. Every agent that works in Orca sends events, so this gap is longer. When the selected Run had activity in the last 15 minutes, the panel also reads it again, because the coordinator can still dispatch tasks.
+- A Run that stopped longer ago can also continue. On events, the panel checks it at most once every 60 seconds (1 command). When the last event of a burst came less than 60 seconds after the last check, the panel reads once more when the time is up. So a Run that continues shows up after about 75 seconds at most, if agent events come after that. With no events at all, you must refresh by hand or open the panel again.
+- When the selected Run changed in the last 2 minutes, the gap stays at 3 seconds. For a Run with only tasks that are not dispatched, or a Run with no change for more than 2 minutes, the gap is 15 seconds, with one command per read.
+- An event can come before Orca records the change. For a new dispatch, and when the worker of the event has not changed, the panel reads again after 2 seconds, at most 5 times in a row.
+- The panel reads the details and steps of a settled dispatch once, and then uses the cache. For a Run that has ended, it does not read them again; it only checks the Run by the rules above.
+- While an expanded worker is running, the panel reads its steps every 3 seconds (one `worker-read`). This stops when you collapse the worker or when the worker ends.
+- The running times are drawn again every 5 seconds. This runs no command.
+- A 300-millisecond timer moves the pulse of running nodes and the dots on the lines, 5 steps per cycle. This runs no command. The timer stops when no node is running. The panel does not use CSS animations for this; "Measurements" tells why.
+- The refresh button reads everything again, for the case where the panel missed an event.
+- After the panel closes, the subscription and the timers end, and there are no requests.
 
-对上的规则：聊天类型的 worker，事件的 `paneKey` 是 `structured-agent-session-<Orca 会话 id>:<后缀>`。其中的 Orca 会话 id 等于派发的 `assignee_orca_session_id`。完整的 `paneKey` 对不上（后缀不同），事件的 `sessionId` 也对不上（它是 agent 自己的会话 id，第一个事件里没有）。
+When an event matches a dispatch, the panel shows `blocked` and `waiting` in their colours at once. It does not wait for the next read.
 
-### 实测
+The matching rule: for a chat worker, the `paneKey` of the event is `structured-agent-session-<Orca session id>:<suffix>`. This Orca session id is the same as the `assignee_orca_session_id` of the dispatch. The full `paneKey` does not match, because the suffix is different. The `sessionId` of the event does not match either: it is the agent's own session id, and the first event does not have it.
 
-2026-12-14 在 Orca 1.4.308 上跑了一次真实编排：协调者和 3 个 worker 都是 Antigravity 聊天会话，A、B 并行，C 依赖它们。
+### Measurements
 
-- 聊天类型的 worker 会触发 `agent.status.changed`。从发出提示词到全部任务结束的 148 秒里收到 40 个事件，协调者和 worker 各 20 个。记录到 4 分 26 秒时共 53 个。
-- 53 个事件里 worker 的有 26 个，其中 24 个对上了派发。没对上的 2 个是 B 和 C 各自的第一个事件，它们比读到派发的时间早。
-- 事件几乎都是重复的 `working`。任务完成是靠这些重复事件触发的读取看到的，延迟约 1 秒。worker 自己的 `done` 事件晚得多（A、B 晚几秒，C 晚 2 分钟），所以不能只在状态变化时才读。
-- 命令数：整个 Run 平均每分钟 25 条 `orca` 命令（含展开时的 `worker-read`），和每 3 秒轮询大致相同。29 次事件触发的读取里有 9 次读到了变化。事件模式省的是空闲时的命令：没有 agent 工作时是 0 条。
-- 打开面板是 2 条命令：Run 列表 1 条，核对选中的 Run 1 条。没有 Run 在运行、但 Orca 里有 agent 在工作时，每分钟最多 4 条 `run-list` 加 1 条 `worker-list`。这两个数是用合成事件量的。
-- 每条 `orca` 命令约 0.24 秒 CPU、约 120 MB 内存峰值，进程很快退出。A、B 运行且不展开时，这些命令合计约占一个核的 11%；插件 worker 进程本身约 0.1%。
-- 面板隐藏后没有请求。把右侧栏切到别的插件后，MAG 面板的渲染进程在 3 秒内退出，Orca 报告没有东西在听 `agent.status.changed`，66 秒里插件没有执行命令。切回来时面板重新加载，读一次。这一项是在 Run 已结束时用合成事件测的。
-- 最初的 CSS 动画每帧重画：只要有运行中的节点，面板的渲染进程约占 11% 到 13%，GPU 进程约占 18% 到 22%。改成 300 毫秒走一步后，同样的画面是约 1.8% 和约 2.2%（让已结束的节点临时显示成运行中测得，不是真实 Run）。
+On 2026-12-14, one real orchestration ran on Orca 1.4.308. The coordinator and the 3 workers were all Antigravity chat sessions. A and B ran in parallel, and C depended on them.
 
-### 轮询模式
+- Chat workers send `agent.status.changed`. In the 148 seconds from the prompt to the end of all tasks, 40 events came: 20 from the coordinator and 20 from the workers. At 4 minutes 26 seconds, there were 53 in total.
+- Of the 53 events, 26 came from workers, and 24 of these matched a dispatch. The 2 that did not match were the first events of B and C. They came before the panel could read the dispatches.
+- Almost all events were repeated `working` events. A read that these repeated events started saw each task end, about 1 second late. The `done` event of each worker came much later (a few seconds for A and B, 2 minutes for C). So reading only when the status changes is not enough.
+- Command count: over the whole Run, 25 `orca` commands per minute on average (with `worker-read` for expanded workers), about the same as a poll every 3 seconds. 9 of the 29 reads that events started found a change. Event mode saves the commands while nothing happens: 0 commands when no agent works.
+- Opening the panel costs 2 commands: 1 for the Run list, and 1 to check the selected Run. When no Run is running but an agent in Orca works, the cost is at most 4 `run-list` and 1 `worker-list` per minute. These two numbers were measured with synthetic events.
+- Each `orca` command uses about 0.24 seconds of CPU and a peak of about 120 MB of memory, and the process exits quickly. While A and B ran and were not expanded, these commands together used about 11% of one core. The plugin worker process itself used about 0.1%.
+- A hidden panel makes no requests. After the right sidebar switched to another plugin, the renderer process of the MAG panel exited within 3 seconds. Orca reported that nothing listened to `agent.status.changed`, and the plugin ran no command in 66 seconds. When you switch back, the panel loads again and reads once. This was measured with synthetic events after the Run had ended.
+- The first CSS animations drew every frame. While a node was running, the renderer process of the panel used about 11% to 13%, and the GPU process about 18% to 22%. With one step every 300 milliseconds, the same view used about 1.8% and about 2.2%. This was measured by showing ended nodes as running for a short time, not on a real Run.
 
-订阅失败（没有 `agent:read` 权限）时，面板自动改用轮询。也可以手动切换：
+### Polling mode
+
+When the subscription fails (no `agent:read` access), the panel changes to polling by itself. You can also change it by hand:
 
 ```sh
 orca plugin dev request local.mag view.set --data '{"live":"poll"}'
 ```
 
-轮询模式下，有派发在运行时每 3 秒读一次选中的 Run。全部结束后再用 3 秒的间隔观察 2 分钟，然后降到 30 秒，15 分钟没有变化就停止。停止后每分钟仍核对一次（1 条命令），发现新的派发就恢复轮询。Run 列表每 30 秒读一次。把 `live` 设回 `events` 就回到事件模式。
+In polling mode, the panel reads the selected Run every 3 seconds while a dispatch is running. After all dispatches end, it keeps the 3-second gap for 2 more minutes, then slows to 30 seconds, and stops after 15 minutes with no change. After it stops, it still checks once a minute (1 command), and polls again when it finds a new dispatch. It reads the Run list every 30 seconds. Set `live` back to `events` to go back to event mode.
 
-### 排查
+### Troubleshooting
 
-每次读取都写进插件日志，带原因和是否读到变化：
+The plugin log has every read, with its reason and whether it found a change:
 
 ```sh
 orca plugin logs local.mag
 ```
 
-事件默认只记对上了当前 Run 的 worker 的那些，一行只有状态和派发 id。Orca 里所有 agent 的事件都会送到面板，包括和编排无关的 agent，所以完整的事件行（pane key、会话 id、workspace id）默认不记。排查事件问题时打开调试开关，用完关掉：
+By default, the log has only the events of the workers in the current Run, with only the status and the dispatch id on each line. Orca sends the events of all agents to the panel, also of agents that have nothing to do with the orchestration. So by default, the log does not have the full event lines (pane key, session id, workspace id). To debug events, turn on the debug switch, and turn it off when you are done:
 
 ```sh
 orca plugin dev request local.mag view.set --data '{"debug":true}'
@@ -195,17 +202,17 @@ orca plugin dev request local.mag view.set --data '{"debug":true}'
 orca plugin dev request local.mag view.set --data '{"debug":false}'
 ```
 
-## 已知限制
+## Known limits
 
-- `worker-read` 只能读到最近 50 条记录。更早的步骤取不到时，图上有一行说明。
-- 没有结构化记录的 worker（终端类型）只能显示到轮。
-- Orca 会删除结束超过 24 小时的 Run。被删除的 Run 不再出现在列表里。
-- Orca 不记录 Run 是否结束。全部任务完成后 2 分钟内，页脚写「没有 worker 在跑」；之后才写「已结束」。
-- `blocked` 和 `waiting` 的节点颜色只用合成事件和测试验证过，真实运行里还没有出现过这两种状态。
-- 终端类型的 worker 是否触发事件、事件能否对上派发，没有验证过。对不上时事件仍然触发读取，只是没有即时的颜色提示。
-- 运行时间的文字原地更新，菜单内容不变时不重建。图的内容真的变了（新的一轮、新的步骤、状态变化）时，整张图仍然重建一次，这一刻键盘焦点会丢。
+- `worker-read` can read only the last 50 records. When earlier steps are not available, the graph has a row that says so.
+- Workers without a structured transcript (terminal workers) show only down to rounds.
+- Orca deletes Runs that ended more than 24 hours ago. A deleted Run is no longer in the list.
+- Orca does not record whether a Run has ended. For 2 minutes after all tasks are done, the footer says "No worker running"; only after that, it says "Ended".
+- The node colours for `blocked` and `waiting` are checked only with synthetic events and tests. These two states have not appeared in a real run yet.
+- It is not checked whether terminal workers send events, or whether those events match a dispatch. If they do not match, events still start reads; only the instant colour is missing.
+- The running times change in place, and a menu is not built again when its content does not change. When the content of the graph really changes (a new round, a new step, a status change), the panel still builds the whole graph again once, and the keyboard focus is lost at that moment.
 
-## 开发
+## Development
 
 ```sh
 orca plugin validate .
@@ -213,17 +220,17 @@ orca plugin test .
 orca plugin dev load .
 ```
 
-第一次 `dev load` 会返回 `approval_required`，并列出访问项和指纹。确认访问项后，加 `--approve <指纹>` 再执行一次。
+The first `dev load` returns `approval_required`, with the access and a fingerprint. After you check the access, run it again with `--approve <fingerprint>`.
 
-### 类型检查
+### Type check
 
-Orca 的类型定义不在仓库里。先把它们写进 `.orca/types`（`dev load` 也会写）：
+The Orca type definitions are not in the repository. First write them to `.orca/types` (`dev load` also writes them):
 
 ```sh
 orca plugin types .
 ```
 
-插件没有自己的 `node_modules`。类型检查借用一个装有 `typescript` 和 `@types/node` 的 `node_modules`，比如一份装过依赖的 Orca 源码。worker 用到 `process` 和 `node:child_process`，所以需要 Node 的类型。把 `ORCA_SRC` 换成那份源码的路径：
+The plugin has no `node_modules` of its own. The type check uses a `node_modules` that has `typescript` and `@types/node`, for example an Orca source checkout with its dependencies installed. The worker uses `process` and `node:child_process`, so it needs the Node types. Set `ORCA_SRC` to the path of that checkout:
 
 ```sh
 ORCA_SRC=/path/to/orca
@@ -232,9 +239,9 @@ ORCA_SRC=/path/to/orca
   --types "orca,orca-host,orca-frame,orca-worker,orca-services,orca-testing,node"
 ```
 
-没有输出、退出码是 0 就是通过。只执行 `tsc -p tsconfig.json --noEmit` 会报找不到 `process`，因为 `.orca/types` 里没有 Node 的类型。
+No output and exit code 0 means that the check passed. Only `tsc -p tsconfig.json --noEmit` reports that `process` is not found, because `.orca/types` has no Node types.
 
-只验证取数时用 `orca plugin dev request`，它不改变 Orca 的界面：
+To check only the data reads, use `orca plugin dev request`. It does not change the Orca interface:
 
 ```sh
 orca plugin dev request local.mag diag
@@ -244,6 +251,6 @@ orca plugin dev request local.mag diag
 orca plugin dev request local.mag run.rows --data '{"runId":"<run_id>"}'
 ```
 
-`run.rows` 的行按时间正序输出，最早的在前，不随面板的方向变。它默认输出中文，因为 worker 读不到 Orca 的界面语言。加 `"lang":"en"` 输出英文。
+`run.rows` gives the rows in time order, oldest first, in every panel direction. By default it gives Chinese text, because the worker cannot read the interface language of Orca. Add `"lang":"en"` for English.
 
-`orca plugin shot` 和 `orca plugin open` 会把右侧栏切到这个面板。
+`orca plugin shot` and `orca plugin open` switch the right sidebar to this panel.

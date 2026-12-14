@@ -1,0 +1,256 @@
+# MAG (Multi-Agent Graph)
+
+[English](README.md) | 简体中文
+
+MAG 是一个 Orca 插件。它在右侧栏用一张竖向的图显示一次编排（Run）：协调者在最左一列，每个 worker 一列，行按时间排序。时间默认向下：最早的在最上面，最新的在最下面，和聊天记录的顺序一致。也可以改成向上，像 Git Graph 那样最新的在最上面。
+
+## 安装
+
+### 需要什么
+
+- macOS。插件只在 macOS 上验证过。Linux 和 Windows 现在不支持：插件按命令名 `orca` 和 macOS 的安装路径找 Orca 的命令行，在 Linux 上 `orca` 可能是系统的读屏软件。
+- Orca 1.4.308 或更新。这是验证过的版本。
+- Orca 的命令行能找到。插件依次试 `orca`、`/opt/homebrew/bin/orca`、`/usr/local/bin/orca` 和 `/Applications/Orca.app/Contents/Resources/bin/orca`。Orca 装在「应用程序」文件夹里就可以。
+- Orca 的插件功能开着。关着时先执行 `orca plugin system on`。
+
+### 安装步骤
+
+1. 在终端里执行：
+
+   ```sh
+   orca plugin install Erizo0818/multi-agent-graph
+   ```
+
+   这一次 Orca 不安装。它列出插件要的访问，并给出一个指纹（`ap1-` 开头）：
+
+   - 在单独的 Node.js 进程里运行插件自己的代码，有你的用户账户在这台机器上的权限。
+   - 在插件自己的存储文件夹里存数据。
+   - 在 agent 状态变化时收到通知。
+
+   插件用这些权限只做三件事：执行只读的 `orca orchestration` 命令、记住面板的设置、跟着 agent 的状态刷新。它不联网，也不改编排的状态。
+
+2. 确认可以信任后，带上指纹再执行一次：
+
+   ```sh
+   orca plugin install Erizo0818/multi-agent-graph --approve <指纹>
+   ```
+
+   指纹只对这个版本的这些文件有效。
+
+不写版本时，Orca 安装最新的版本标签（`vX.Y.Z`）。指定版本：
+
+```sh
+orca plugin install Erizo0818/multi-agent-graph@v0.1.0
+```
+
+装好后插件的 key 是 `erizo0818.mag`。更新和卸载：
+
+```sh
+orca plugin update erizo0818.mag
+```
+
+```sh
+orca plugin uninstall erizo0818.mag
+```
+
+新版本的文件不同，所以更新时 Orca 会再要一次批准，做法和安装一样。
+
+## 使用
+
+1. 打开 Orca 右侧栏的 MAG 面板，图标是一个机器人。也可以执行 `orca plugin open erizo0818.mag`。
+2. 面板显示最新的一次编排。还没有编排时，面板写「还没有编排 Run」。编排由 Orca 的协调者 agent 创建，比如让一个 agent 用 Orca 的 orchestration 技能把工作分给几个 worker。
+3. Run 在运行时，图会跟着更新，不用手动刷新。
+4. 点 worker 的节点看它的步骤，点一个步骤看工具调用。图上各部分的含义见下一节。
+5. 箭头按钮切换时间方向，Workers 下拉框选显示哪些 worker。面板的语言跟随 Orca 的界面语言。
+
+下面「方向」和「语言」两节里的命令用的是 `orca plugin dev request local.mag`，它针对的是开发时加载的插件（见「开发」）。装好的插件用按钮切换方向，语言跟随 Orca。
+
+## 图上有什么
+
+- 线的颜色表示 worker。节点的颜色表示状态：运行中蓝色，完成绿色，失败红色，受阻琥珀色，等待青色，已停止灰色虚线。
+- 「创建 Run」在最早的一端。Run 在运行时，最新的一行是「等待 … 的报告」。
+- 默认展开到「轮」。一次派发到一次报告是一轮，是一个节点。
+- 协调者一列的派发行写出每个 worker 用的 agent、模型和 effort，比如「派发 D、E（codex · gpt-6.3-astra · high）」。三项都相同的 worker 共用一个括号，不同的组之间用「；」隔开。Orca 没有记录的项不写，所以较早的派发可能只有 agent。
+- Workers 下拉框在每个 worker 的标签后面用灰色写出它用过的 agent。一个 worker 先后用过几个 agent 时，按使用的顺序列出。
+- 轮的标题有悬停提示，里面有 agent、模型、effort 和状态。
+- 点 worker 的节点，展开成「步骤」。一步是一段思考加上它后面的工具调用。步骤画在这一轮的后面：时间向下时在它下面，最早的一步在上；时间向上时在它上面，最新的一步在上。
+- 面板打开时停在最新的一端，跟着最新的一行。时间向下时这一端是底部，向上时是顶部。滚开去看旧内容后，新增的行和步骤不会移动正在看的行。滚开后点一行，这一行留在原地，步骤从它展开。
+- 点一个步骤，看这一步的工具调用。`detail` 开关一次展开全部。
+- 顶部有两个下拉：Run（默认最新）和 Workers（多选，默认全部显示）。Run 右边有两个按钮：箭头按钮切换时间方向，另一个是刷新。
+- Run 在运行时，面板跟着 agent 的状态事件刷新。运行中的节点有脉冲，活动的线上有顺着时间方向流动的点。
+
+## 方向
+
+箭头按钮在刷新按钮的左边。箭头指着时间的方向，点一下换方向。换方向后，选中的 Run、展开的轮和打开的步骤都保留，视图回到最新的一端。
+
+也可以用命令改：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"dir":"up"}'
+```
+
+`dir` 取 `down`（默认）或 `up`。`down` 是最新的在底部，`up` 是最新的在顶部。别的值按 `down`。方向只改变画法：行的 key、泳道的顺序和颜色、`run.rows` 的输出都不变。
+
+## 窄面板
+
+一行右边的文字是用时（或调用次数）和时钟。面板窄、泳道多时，行先省掉这些，标题至少留 84 像素，约 6 个汉字加省略号。规则按行的文字宽度定。文字宽度是面板宽度减去左边的图，再减去 22 像素的边距：
+
+| 文字宽度 | 一行显示什么 |
+| --- | --- |
+| 275 像素及以上 | 全部，和以前一样 |
+| 218 到 275 | 有用时或调用次数的行不显示时钟。轮的时钟和它的派发行相同 |
+| 168 到 218 | 时钟同上一档。轮的用时去掉「运行中」「已取消」这类状态词，状态看节点的颜色 |
+| 168 以下 | 只显示标签、箭头和标题，不显示用时、调用次数和时钟 |
+
+每一档都包含上一档省掉的内容。
+
+8 条泳道时，面板宽 300 是第三档，宽 260 是第四档。省掉的内容都在标题的悬停提示里：完整标题、状态和用时、时钟，轮还有 agent、模型、effort 和状态。派发行没有用时，标题占满文字宽度；放不下时从末尾截断，所以括号里的 agent 最先被省掉，完整的派发行在悬停提示里。文字宽度不到 116 像素时，标题也会少于 84 像素。8 条泳道时这是面板宽不到 233，14 条泳道时是不到 260。
+
+## 语言
+
+面板有中文和英文两套文字。默认跟随 Orca 的界面语言：语言标记以 `zh` 开头时用中文，其他都用英文。Orca 的界面语言设成「跟随系统」、系统语言是英文时，面板是英文。
+
+固定用一种语言：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"lang":"zh"}'
+```
+
+`lang` 取 `auto`（默认）、`zh` 或 `en`。打开着的面板立刻换语言，已经展开的步骤也换。
+
+不翻译的内容：任务标题、Run 的目标、命令、工具名、agent 自己写的文字。泳道的顺序和颜色不随语言变。
+
+## 结构
+
+| 文件 | 作用 |
+| --- | --- |
+| `orca-plugin.json` | 清单。执行级别 `trusted-worker`，访问项是 `storage:own` 和 `agent:read`。 |
+| `src/worker.ts` | worker。回答面板的请求。自己不开定时器。 |
+| `src/orca-cli.ts` | 调用 `orca orchestration … --json`。只允许只读命令。 |
+| `src/run-store.ts` | 读一个 Run 的任务和派发，缓存已结束的部分。 |
+| `src/protocol.ts` | 面板和 worker 之间的请求类型。 |
+| `src/lib/` | 纯函数：时间解析、切步骤、生成行、连线布局、画图方向、事件匹配和刷新规则。测试在同一目录。 |
+| `src/lib/i18n.ts` | 全部固定文字的中英文对照表。 |
+| `src/panel.html`、`src/panel.ts` | 面板。HTML 加 SVG，没有依赖，没有构建步骤。 |
+
+## 数据来源
+
+worker 只调用这些只读命令：`run-list`、`run-show`、`task-list`、`dispatch-show`、`inbox`、`worker-read`、`worker-show`、`worker-list`。其他命令会被 `src/orca-cli.ts` 拒绝。插件不联网，不直接读 Orca 的数据库。
+
+agent、模型和 effort 来自 `worker-show --full` 的 `startOptions.launch.effective`，也就是 worker 实际运行时用的值。这一项为空时用 `launch.requested`，即派发时要求的值。
+
+## 实时更新
+
+MAG 不用定时器跟踪一个 Run。它订阅 Orca 的 `agent.status.changed` 事件，事件到来后读一次。
+
+- 面板打开或换一个 Run 时读一次。已结束的 Run 也读：协调者可以在同一个 Run 里继续派发，Orca 不在别处标记这件事。这次读取用 1 条命令核对派发有没有增加或变化，没有就继续用缓存。
+- 收到事件后等 400 毫秒再读。上一次读取没有返回时，不发起下一次；期间来过事件，结束后再读一次。
+- 有 worker 在运行时，两次读取至少间隔 3 秒，每次只执行一条 `orca` 命令。所以事件再多，成本也不会超过每 3 秒轮询一次。
+- 没有 worker 在运行时，事件用来发现新的 Run：读一次 Run 列表，两次读取至少间隔 15 秒。Orca 里任何 agent 在工作都会发事件，所以这个间隔比较长。选中的 Run 在 15 分钟内有过活动时，再读它一次，因为协调者可能还会派发任务。
+- 停了更久的 Run 也可能被继续。有事件时每 60 秒最多核对它一次（1 条命令）。一串事件的最后一个离上次核对不到 60 秒时，到时间后补读一次。所以继续的 Run 最晚约 75 秒后跟上，前提是那之后还有 agent 事件；没有任何事件时要等手动刷新或重新打开面板。
+- 选中的 Run 在 2 分钟内有过变化时，间隔仍然是 3 秒。只剩未派发的任务、超过 2 分钟没有变化的 Run，间隔是 15 秒，每次读一条命令。
+- 事件可能比 Orca 记下变化的时间早。刚创建的派发、以及事件指向的 worker 没有变化时，2 秒后再读一次，最多连续 5 次。
+- 已结束的派发只读一次详情和步骤，之后用缓存。已结束的 Run 不重读这些，只按上面的规则核对。
+- 展开的 worker 还在运行时，每 3 秒读一次它的步骤（一条 `worker-read`）。收起或者它结束后停止。
+- 运行时间的显示每 5 秒重画一次，不执行命令。
+- 运行中节点的脉冲和线上的点由一个 300 毫秒的定时器推动，一轮 5 步，不执行命令。没有运行中的节点时定时器停止。这里不用 CSS 动画，原因见「实测」。
+- 刷新按钮重新读取全部内容，用于漏掉事件的情况。
+- 面板关闭后，订阅和定时器都结束，没有请求。
+
+事件能对上某个派发时，`blocked` 和 `waiting` 会立刻显示成对应的颜色，不等下一次读取。
+
+对上的规则：聊天类型的 worker，事件的 `paneKey` 是 `structured-agent-session-<Orca 会话 id>:<后缀>`。其中的 Orca 会话 id 等于派发的 `assignee_orca_session_id`。完整的 `paneKey` 对不上（后缀不同），事件的 `sessionId` 也对不上（它是 agent 自己的会话 id，第一个事件里没有）。
+
+### 实测
+
+2026-12-14 在 Orca 1.4.308 上跑了一次真实编排：协调者和 3 个 worker 都是 Antigravity 聊天会话，A、B 并行，C 依赖它们。
+
+- 聊天类型的 worker 会触发 `agent.status.changed`。从发出提示词到全部任务结束的 148 秒里收到 40 个事件，协调者和 worker 各 20 个。记录到 4 分 26 秒时共 53 个。
+- 53 个事件里 worker 的有 26 个，其中 24 个对上了派发。没对上的 2 个是 B 和 C 各自的第一个事件，它们比读到派发的时间早。
+- 事件几乎都是重复的 `working`。任务完成是靠这些重复事件触发的读取看到的，延迟约 1 秒。worker 自己的 `done` 事件晚得多（A、B 晚几秒，C 晚 2 分钟），所以不能只在状态变化时才读。
+- 命令数：整个 Run 平均每分钟 25 条 `orca` 命令（含展开时的 `worker-read`），和每 3 秒轮询大致相同。29 次事件触发的读取里有 9 次读到了变化。事件模式省的是空闲时的命令：没有 agent 工作时是 0 条。
+- 打开面板是 2 条命令：Run 列表 1 条，核对选中的 Run 1 条。没有 Run 在运行、但 Orca 里有 agent 在工作时，每分钟最多 4 条 `run-list` 加 1 条 `worker-list`。这两个数是用合成事件量的。
+- 每条 `orca` 命令约 0.24 秒 CPU、约 120 MB 内存峰值，进程很快退出。A、B 运行且不展开时，这些命令合计约占一个核的 11%；插件 worker 进程本身约 0.1%。
+- 面板隐藏后没有请求。把右侧栏切到别的插件后，MAG 面板的渲染进程在 3 秒内退出，Orca 报告没有东西在听 `agent.status.changed`，66 秒里插件没有执行命令。切回来时面板重新加载，读一次。这一项是在 Run 已结束时用合成事件测的。
+- 最初的 CSS 动画每帧重画：只要有运行中的节点，面板的渲染进程约占 11% 到 13%，GPU 进程约占 18% 到 22%。改成 300 毫秒走一步后，同样的画面是约 1.8% 和约 2.2%（让已结束的节点临时显示成运行中测得，不是真实 Run）。
+
+### 轮询模式
+
+订阅失败（没有 `agent:read` 权限）时，面板自动改用轮询。也可以手动切换：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"live":"poll"}'
+```
+
+轮询模式下，有派发在运行时每 3 秒读一次选中的 Run。全部结束后再用 3 秒的间隔观察 2 分钟，然后降到 30 秒，15 分钟没有变化就停止。停止后每分钟仍核对一次（1 条命令），发现新的派发就恢复轮询。Run 列表每 30 秒读一次。把 `live` 设回 `events` 就回到事件模式。
+
+### 排查
+
+每次读取都写进插件日志，带原因和是否读到变化：
+
+```sh
+orca plugin logs local.mag
+```
+
+事件默认只记对上了当前 Run 的 worker 的那些，一行只有状态和派发 id。Orca 里所有 agent 的事件都会送到面板，包括和编排无关的 agent，所以完整的事件行（pane key、会话 id、workspace id）默认不记。排查事件问题时打开调试开关，用完关掉：
+
+```sh
+orca plugin dev request local.mag view.set --data '{"debug":true}'
+```
+
+```sh
+orca plugin dev request local.mag view.set --data '{"debug":false}'
+```
+
+## 已知限制
+
+- `worker-read` 只能读到最近 50 条记录。更早的步骤取不到时，图上有一行说明。
+- 没有结构化记录的 worker（终端类型）只能显示到轮。
+- Orca 会删除结束超过 24 小时的 Run。被删除的 Run 不再出现在列表里。
+- Orca 不记录 Run 是否结束。全部任务完成后 2 分钟内，页脚写「没有 worker 在跑」；之后才写「已结束」。
+- `blocked` 和 `waiting` 的节点颜色只用合成事件和测试验证过，真实运行里还没有出现过这两种状态。
+- 终端类型的 worker 是否触发事件、事件能否对上派发，没有验证过。对不上时事件仍然触发读取，只是没有即时的颜色提示。
+- 运行时间的文字原地更新，菜单内容不变时不重建。图的内容真的变了（新的一轮、新的步骤、状态变化）时，整张图仍然重建一次，这一刻键盘焦点会丢。
+
+## 开发
+
+```sh
+orca plugin validate .
+orca plugin test .
+orca plugin dev load .
+```
+
+第一次 `dev load` 会返回 `approval_required`，并列出访问项和指纹。确认访问项后，加 `--approve <指纹>` 再执行一次。
+
+### 类型检查
+
+Orca 的类型定义不在仓库里。先把它们写进 `.orca/types`（`dev load` 也会写）：
+
+```sh
+orca plugin types .
+```
+
+插件没有自己的 `node_modules`。类型检查借用一个装有 `typescript` 和 `@types/node` 的 `node_modules`，比如一份装过依赖的 Orca 源码。worker 用到 `process` 和 `node:child_process`，所以需要 Node 的类型。把 `ORCA_SRC` 换成那份源码的路径：
+
+```sh
+ORCA_SRC=/path/to/orca
+"$ORCA_SRC/node_modules/.bin/tsc" -p tsconfig.json --noEmit --skipLibCheck \
+  --typeRoots ".orca/types,$ORCA_SRC/node_modules/@types" \
+  --types "orca,orca-host,orca-frame,orca-worker,orca-services,orca-testing,node"
+```
+
+没有输出、退出码是 0 就是通过。只执行 `tsc -p tsconfig.json --noEmit` 会报找不到 `process`，因为 `.orca/types` 里没有 Node 的类型。
+
+只验证取数时用 `orca plugin dev request`，它不改变 Orca 的界面：
+
+```sh
+orca plugin dev request local.mag diag
+```
+
+```sh
+orca plugin dev request local.mag run.rows --data '{"runId":"<run_id>"}'
+```
+
+`run.rows` 的行按时间正序输出，最早的在前，不随面板的方向变。它默认输出中文，因为 worker 读不到 Orca 的界面语言。加 `"lang":"en"` 输出英文。
+
+`orca plugin shot` 和 `orca plugin open` 会把右侧栏切到这个面板。
