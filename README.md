@@ -80,6 +80,19 @@ The commands in "Direction", "Projects" and "Language" below use `orca plugin de
 - The toolbar at the top is one row: the project menu (the current project by default), the Run menu (the newest by default), the Workers menu (more than one choice, all shown by default), the arrow button that turns the time direction, the refresh button, and the `detail` switch. "Narrow panel" tells what a narrow panel hides.
 - While a Run is running, the panel refreshes on agent status events. Running nodes pulse, and dots move along the active lines in the direction of time.
 
+## Subagents
+
+A worker can start subagents: Claude with the `Agent` tool (`Task` in older versions), Codex with `spawn_agent`. In an expanded round, MAG draws them under the step that started them.
+
+- The subagents of one step are one row, for example "3 subagents", with the time from the first start to the last result. When one failed or still runs, the row says so before the time. Click the row to show one row for each subagent, with its description, its type and its duration. The node colour gives its status. Click a subagent to see the report that it returned. The `detail` switch expands these rows too.
+- A thin line leaves the worker's line at the step that started the subagents. It comes back at the step during which the result came back, and at the earliest at the next step. Parallel subagents have parallel thin lines.
+- A background subagent says "background" in its row. It runs until its result comes back: its node pulses, and its line goes on to the newest step.
+- When the worker has ended and the result of a subagent is not in the records that `worker-read` returns, the row says "Result not in the recent records", and the node is a grey circle. This is not a failure.
+- The messages of a subagent itself are not steps of the worker. Its row stands for them. The other tool calls of a step show as before.
+- The subagents come from the `worker-read` that reads the steps anyway. They add no command and no access.
+
+Orca keeps a `subagent` block for each subagent in the worker's transcript, and changes it in place: its state, when it started and settled, its type and its result. A Claude block names the `Agent` call in `run`. A Codex block is the child that `spawn_agent` lists in its `agents`. Without a block, MAG uses the call: a foreground Claude call ends with its report, and `durationMs` gives its time; a Codex child that a `wait_agent` waited for alone ends with that wait.
+
 ## Direction
 
 The arrow button is to the left of the refresh button. The arrow points in the direction of time. Click it to turn the direction. The selected Run, the expanded rounds and the open steps stay, and the view goes back to the newest end.
@@ -299,6 +312,10 @@ orca plugin dev request local.mag view.set --data '{"debug":false}'
 ## Known limits
 
 - `worker-read` can read only the last 50 records. When earlier steps are not available, the graph has a row that says so.
+- Subagents are checked only with synthetic transcripts and on a test page. None of the Runs that were available used a subagent. The format follows Orca's source.
+- Orca changes the block of a subagent where the subagent started. When that place is older than the last 50 records, MAG does not see the change. A subagent that finished then shows "Result not in the recent records" once the worker has ended.
+- The report of a background subagent is what Orca keeps of it, at most 512 characters. The report of a foreground subagent is at most 1,200 characters.
+- Subagents that a subagent starts are not drawn.
 - Workers without a structured transcript (terminal workers) show only down to rounds.
 - Orca deletes Runs that ended more than 24 hours ago. A deleted Run is no longer in the list.
 - Orca does not record whether a Run has ended. For 2 minutes after all tasks are done, the footer says "No worker running"; only after that, it says "Ended".
