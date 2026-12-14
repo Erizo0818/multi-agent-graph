@@ -260,3 +260,7 @@ orca plugin dev request local.mag run.rows --data '{"runId":"<run_id>"}'
 `run.rows` 的行按时间正序输出，最早的在前，不随面板的方向变。它默认输出中文，因为 worker 读不到 Orca 的界面语言。加 `"lang":"en"` 输出英文。
 
 `orca plugin shot` 和 `orca plugin open` 会把右侧栏切到这个面板。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。agent 的 logo 不在这个许可证之内：它们来自 Orca，按 Orca 自己的 MIT 许可证使用，并且仍是各自所有者的商标（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。

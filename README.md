@@ -260,3 +260,7 @@ orca plugin dev request local.mag run.rows --data '{"runId":"<run_id>"}'
 `run.rows` gives the rows in time order, oldest first, in every panel direction. By default it gives Chinese text, because the worker cannot read the interface language of Orca. Add `"lang":"en"` for English.
 
 `orca plugin shot` and `orca plugin open` switch the right sidebar to this panel.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The agent logos are not covered by it: they come from Orca under its own MIT License, and they stay trademarks of their owners (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
