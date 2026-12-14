@@ -58,7 +58,8 @@ export async function readProjects(orca: OrcaWorkerApi, refresh: boolean): Promi
     if (focusId && !catalog.workspaces.some((row) => row.id === focusId) && catalogAge() > CATALOG_FRESH_MS) {
       catalog = await readCatalog(orca, true)
     }
-    return { ok: true, focused: context !== null, focus: focusOf(focusId, catalog), projects: projectEntries(catalog) }
+    const workspaces = catalog.workspaces.map(({ id, name, path, hostId }) => ({ id, name, path, hostId }))
+    return { ok: true, focused: context !== null, focus: focusOf(focusId, catalog), projects: projectEntries(catalog), workspaces }
   } catch (error) {
     const reason = denial(error)
     if (reason) return { ok: false, reason }

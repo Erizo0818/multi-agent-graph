@@ -1,7 +1,7 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
 import type { Lang } from './lib/i18n'
 import type { RunInfo, RunSnapshot, StepsResult } from './lib/model'
-import type { ProjectEntry, RunPlace } from './lib/projects'
+import type { ProjectEntry, RunPlace, WorkspaceEntry } from './lib/projects'
 import type { ViewState } from './lib/view'
 import type { CliStats } from './orca-cli'
 
@@ -39,7 +39,10 @@ export type PeekedRun = {
  * when no workspace is focused; `focus` is null then, and also when the workspace has no project.
  * `ok` is false when Orca does not allow or offer the workspace reads.
  */
-export type ProjectsAnswer = { ok: true; focused: boolean; focus: string | null; projects: ProjectEntry[] } | { ok: false; reason: string }
+/** `workspaces` names the workspaces of the Workers menu; an answer cached by an older panel has none. */
+export type ProjectsAnswer =
+  | { ok: true; focused: boolean; focus: string | null; projects: ProjectEntry[]; workspaces?: WorkspaceEntry[] }
+  | { ok: false; reason: string }
 
 /** Where each Run that could be read belongs, by Run id. */
 export type PlacesAnswer = { ok: boolean; reason?: string; places: Record<string, RunPlace> }
