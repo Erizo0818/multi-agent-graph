@@ -15,7 +15,7 @@
       {
         "id": "graph",
         "title": "MAG",
-        "icon": "branch",
+        "icon": "bot",
         "entry": "src/panel.html"
       }
     ]
