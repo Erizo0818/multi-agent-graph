@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import {
+  dispatchesApart,
   focusOf,
   hostKey,
   isRowSettled,
@@ -79,11 +80,19 @@ test('a workspace is matched by id first, then by the project id of a worktree i
 })
 
 test('a Run is in the project of each worker; one with no worker is in none yet', () => {
-  const both = placeRun([ref('proj-a::/work/alpha'), ref('proj-n::/work/notes'), ref('identity:wt-alpha-main')], true, catalog)
-  assert.deepEqual(both, { keys: ['proj-a', 'proj-n'], empty: false, unknown: false, settled: true, dispatches: 3 })
-  const partly = placeRun([ref('proj-a::/work/alpha'), ref('folder:group-gone'), null], false, catalog)
-  assert.deepEqual(partly, { keys: ['proj-a'], empty: false, unknown: true, settled: false, dispatches: 3 })
-  assert.deepEqual(placeRun([], false, catalog), { keys: [], empty: true, unknown: false, settled: false, dispatches: 0 })
+  const at = (...refs: (ReturnType<typeof ref> | null)[]) => refs.map((item, index) => ({ dispatchId: `d${index + 1}`, ref: item }))
+  const both = placeRun(at(ref('proj-a::/work/alpha'), ref('proj-n::/work/notes'), ref('identity:wt-alpha-main')), true, catalog)
+  assert.deepEqual(both, {
+    keys: ['proj-a', 'proj-n'],
+    empty: false,
+    unknown: false,
+    settled: true,
+    dispatches: 3,
+    byDispatch: { d1: 'proj-a', d2: 'proj-n', d3: 'proj-a' }
+  })
+  const partly = placeRun(at(ref('proj-a::/work/alpha'), ref('folder:group-gone'), null), false, catalog)
+  assert.deepEqual(partly, { keys: ['proj-a'], empty: false, unknown: true, settled: false, dispatches: 3, byDispatch: { d1: 'proj-a', d2: null, d3: null } })
+  assert.deepEqual(placeRun([], false, catalog), { keys: [], empty: true, unknown: false, settled: false, dispatches: 0, byDispatch: {} })
 })
 
 test('the filter offers every project, a project-group folder included, and the focused one', () => {
@@ -166,4 +175,14 @@ test('a worker workspace is named from workspace.list, else from the last folder
   assert.equal(workspaceLabel(null, listed), null)
   assert.equal(lastSegment('/'), null)
   assert.equal(lastSegment(null), null)
+})
+
+test('in a project, the graph leaves out dispatches in other projects or in none, and keeps ones not placed yet', () => {
+  const placed: RunPlace = { keys: ['proj-a', 'proj-b'], empty: false, unknown: true, settled: false, dispatches: 3, byDispatch: { d1: 'proj-a', d2: 'proj-b', d3: null } }
+  assert.deepEqual(dispatchesApart(placed, 'proj-a', ['d1', 'd2', 'd3', 'd4']), ['d2', 'd3'])
+  assert.deepEqual(dispatchesApart(placed, 'proj-b', ['d1', 'd2', 'd3', 'd4']), ['d1', 'd3'])
+  // All projects, a Run not placed, and a place cached by an older panel leave nothing out.
+  assert.deepEqual(dispatchesApart(placed, null, ['d1', 'd2']), [])
+  assert.deepEqual(dispatchesApart(undefined, 'proj-a', ['d1']), [])
+  assert.deepEqual(dispatchesApart({ ...placed, byDispatch: undefined }, 'proj-a', ['d1', 'd2']), [])
 })

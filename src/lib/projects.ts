@@ -19,9 +19,20 @@ export type ProjectEntry = { key: string; name: string; host: string | null }
 
 /**
  * Where a Run belongs. `keys` are the projects of its workers. `empty`: it has no worker yet, so
- * no project can be told. `unknown`: a worker's workspace matched no project.
+ * no project can be told. `unknown`: a worker's workspace matched no project. `byDispatch` gives
+ * each dispatch's project, null when none matched; a place cached by an older panel has none.
  */
-export type RunPlace = { keys: string[]; empty: boolean; unknown: boolean; settled: boolean; dispatches: number }
+export type RunPlace = {
+  keys: string[]
+  empty: boolean
+  unknown: boolean
+  settled: boolean
+  dispatches: number
+  byDispatch?: Record<string, string | null>
+}
+
+/** A dispatch of a Run and the workspace its `worker-list` row records. */
+export type DispatchWhere = { dispatchId: string; ref: WorkspaceRef | null }
 
 /** The `view.project` choices besides a project's key. */
 export const CURRENT_PROJECT = 'current'
@@ -95,16 +106,18 @@ export function projectOf(ref: WorkspaceRef, catalog: Catalog): string | null {
   return byPath ? rowKey(byPath) : null
 }
 
-/** Where a Run belongs, from the workspace of each of its dispatches; null is a dispatch that records none. */
-export function placeRun(refs: (WorkspaceRef | null)[], settled: boolean, catalog: Catalog): RunPlace {
+/** Where a Run belongs, from the workspace of each of its dispatches; a null `ref` records none. */
+export function placeRun(dispatches: DispatchWhere[], settled: boolean, catalog: Catalog): RunPlace {
   const keys = new Set<string>()
+  const byDispatch: Record<string, string | null> = {}
   let unknown = false
-  for (const ref of refs) {
+  for (const { dispatchId, ref } of dispatches) {
     const key = ref ? projectOf(ref, catalog) : null
+    byDispatch[dispatchId] = key
     if (key) keys.add(key)
     else unknown = true
   }
-  return { keys: [...keys], empty: refs.length === 0, unknown, settled, dispatches: refs.length }
+  return { keys: [...keys], empty: dispatches.length === 0, unknown, settled, dispatches: dispatches.length, byDispatch }
 }
 
 /** Every project the filter can offer. Without `project.list` (older Orca) the names come from the workspaces. */
@@ -178,6 +191,16 @@ export function runsInProject<T extends RunLike>(runs: T[], places: Readonly<Rec
     const place = places[run.id]
     return !place || place.empty || place.keys.includes(project)
   })
+}
+
+/**
+ * The dispatches of a Run that the graph leaves out for a project: those in another project or
+ * in none. A dispatch not placed yet is kept, as a Run not placed yet is.
+ */
+export function dispatchesApart(place: RunPlace | undefined, project: string | null, dispatchIds: string[]): string[] {
+  const byDispatch = place?.byDispatch
+  if (project === null || !byDispatch) return []
+  return dispatchIds.filter((id) => id in byDispatch && byDispatch[id] !== project)
 }
 
 /** The selected Run while it is shown; else the newest shown Run. `shown` is newest first. */

@@ -88,7 +88,11 @@ export async function placeRuns(orca: OrcaWorkerApi, runIds: string[]): Promise<
   }
   await Promise.all(Array.from({ length: Math.min(PLACE_READS, queue.length) }, readNext))
   const place = (rows: Record<string, unknown>[]): RunPlace =>
-    placeRun(rows.map(workspaceRefOf), rows.length > 0 && rows.every(isRowSettled), catalog)
+    placeRun(
+      rows.map((row) => ({ dispatchId: String(row.dispatchId ?? ''), ref: workspaceRefOf(row) })),
+      rows.length > 0 && rows.every(isRowSettled),
+      catalog
+    )
   let places = Object.fromEntries([...rowsOf].map(([runId, rows]) => [runId, place(rows)]))
   // Why: a workspace made after the catalog was read is not in it yet.
   if (Object.values(places).some((item) => item.unknown) && catalogAge() > CATALOG_FRESH_MS) {
