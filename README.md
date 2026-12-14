@@ -125,7 +125,7 @@ A Run can have workers in more than one project. When the panel shows one projec
 - A round that MAG has not placed yet is drawn, as a Run that is not placed yet is listed.
 - The Workers menu lists only the workers of this project. A line under them says how many workers it leaves out.
 - The project filter comes first; the Workers menu chooses among the workers that are left. The filter does not change your choices in the Workers menu. "Show all" shows the workers that the menu lists, and a worker that you hid in another project stays hidden there.
-- The footer still counts the whole Run: tasks, rounds, the time, and the running workers. When rounds are left out, it starts with "Whole Run:" and ends with the number of rounds that are not drawn.
+- The footer still counts the whole Run: tasks, rounds, the time, and the running workers. When rounds are left out, it starts with "Whole Run:", and a line above it gives their number, for example "4 more rounds in other projects, not drawn". That line wraps, so a narrow panel shows it too.
 
 Under "All projects", and under "Current project" when no workspace is focused, the panel shows every worker.
 

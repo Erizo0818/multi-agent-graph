@@ -607,6 +607,16 @@
       .foot .err {
         color: var(--fail);
       }
+      .foot-note {
+        flex: none;
+        padding: 4px 10px 0 23px;
+        border-top: 1px solid var(--line);
+        color: var(--fg);
+        font-size: 10.5px;
+      }
+      .foot-note:not([hidden]) + .foot {
+        border-top: none;
+      }
     </style>
   </head>
   <body>
@@ -643,6 +653,7 @@
       <div class="menu" id="menu" hidden></div>
     </header>
     <main id="scroll"><div id="graph"></div></main>
+    <div class="foot-note" id="foot-note" hidden></div>
     <footer class="foot"><i class="dot" id="foot-dot"></i><span class="txt" id="foot-text"></span><span id="foot-right"></span></footer>
     <script type="module" src="panel.ts"></script>
   </body>

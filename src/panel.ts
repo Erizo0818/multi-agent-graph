@@ -71,6 +71,7 @@ const graphRoot = byId('graph')
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const footDot = byId('foot-dot')
 const footText = byId('foot-text')
+const footNote = byId('foot-note')
 const footRight = byId('foot-right')
 
 // ---- local cache: the page reloads every time the panel is shown again -------------------
@@ -1335,11 +1336,12 @@ function renderFoot(): void {
       if (summary.liveTasks === 0 && open && sinceEnd !== null) footTimer = setTimeout(renderFoot, POLL_GRACE_MS - sinceEnd + 100)
     }
   }
-  // Why: the counts are the whole Run's; with rounds left out for a project, the footer says so.
-  if (summary?.apartRounds && parts.length) {
-    parts[0] = text.footWhole(parts[0])
-    parts.push(text.footApart(summary.apartRounds, projectShownName()))
-  }
+  // Why: the counts are the whole Run's. Rounds left out for a project get a line of their own
+  // above, so that a narrow footer cannot cut it off.
+  const apart = summary?.apartRounds && parts.length ? summary.apartRounds : 0
+  if (apart) parts[0] = text.footWhole(parts[0])
+  footNote.hidden = apart === 0
+  footNote.textContent = apart ? text.footApart(apart) : ''
   footDot.style.background = color
   footText.classList.toggle('err', lastError !== null)
   footText.textContent = lastError !== null ? text.readFailed(errorText(lang, lastError)) : parts.join(' · ')
