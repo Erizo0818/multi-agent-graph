@@ -71,8 +71,7 @@ orca plugin uninstall erizo0818.mag
 - 「创建 Run」在最早的一端。Run 在运行时，最新的一行是「等待 … 的报告」。
 - 默认展开到「轮」。一次派发到一次报告是一轮，是一个节点。
 - 协调者一列的派发行写出每个 worker 用的 agent、模型和 effort，比如「派发 D、E（codex · gpt-6.3-astra · high）」。三项都相同的 worker 共用一个括号，不同的组之间用「；」隔开。Orca 没有记录的项不写，所以较早的派发可能只有 agent。
-- Workers 下拉框在每个 worker 的标签后面用灰色写出它用过的 agent。一个 worker 先后用过几个 agent 时，按使用的顺序列出。
-- 轮的一行在标签和箭头之间显示它的 agent 的 logo，Workers 下拉框在每个 agent 名字前面也显示。logo 和 Orca 里画的一样：codex 是 OpenAI，claude 是 Claude，antigravity 是 Antigravity。别的 agent 没有 logo，下拉框和悬停提示里仍有它的名字。logo 不改颜色，节点仍然用颜色表示状态。
+- 轮的一行在标签和箭头之间显示它的 agent 的 logo。logo 和 Orca 里画的一样：codex 是 OpenAI，claude 是 Claude，antigravity 是 Antigravity。别的 agent 没有 logo，悬停提示里仍有它的名字。logo 不改颜色，节点仍然用颜色表示状态。
 - 轮的标题有悬停提示，里面有 agent、模型、effort 和状态。
 - 点 worker 的节点，展开成「步骤」。一步是一段思考加上它后面的工具调用。步骤画在这一轮的后面：时间向下时在它下面，最早的一步在上；时间向上时在它上面，最新的一步在上。
 - 面板打开时停在最新的一端，跟着最新的一行。时间向下时这一端是底部，向上时是顶部。滚开去看旧内容后，新增的行和步骤不会移动正在看的行。滚开后点一行，这一行留在原地，步骤从它展开。

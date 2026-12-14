@@ -887,8 +887,6 @@ function menuItem(options: {
   title: string
   /** A short word before the title, for example a worker's tag. */
   lead?: string
-  /** Muted words between `lead` and the title, each after its icon: a worker's agents. */
-  agents?: string[]
   sub?: string
   color?: string
   status?: string
@@ -905,14 +903,6 @@ function menuItem(options: {
   const name = el('span', 'nm')
   const title = name.appendChild(el('b'))
   if (options.lead) title.append(`${options.lead} `)
-  if (options.agents?.length) {
-    const agents = title.appendChild(el('span', 'ag'))
-    options.agents.forEach((agent, index) => {
-      const icon = drawAgentIcon(agent)
-      if (icon) agents.append(icon)
-      agents.append(index < options.agents!.length - 1 ? `${agent}, ` : agent)
-    })
-  }
   title.append(options.title)
   if (options.sub) name.appendChild(el('small', '', options.sub))
   item.appendChild(name)
@@ -942,7 +932,7 @@ function renderMenu(): void {
   const key = JSON.stringify(
     view.menu === 'run'
       ? ['run', lang, currentRunId(), runsLoaded, runs]
-      : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.agents, lane.name, lane.color, lane.status, lane.hidden])]
+      : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
   )
   if (key === menuKey) return
   menuKey = key
@@ -977,7 +967,6 @@ function renderMenu(): void {
       const item = menuItem({
         checked: !lane.hidden,
         lead: lane.tag,
-        agents: lane.agents,
         title: lane.name,
         color: lane.color,
         status: STATUS_VAR[lane.status],

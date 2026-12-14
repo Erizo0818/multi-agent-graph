@@ -350,11 +350,6 @@ test('a dispatch row names the agent, model and effort of each worker it starts'
   // A semicolon ends each group, so "D；E（codex …）" never reads as D running codex.
   assert.deepEqual(started(zh), ['派发 A、B（codex · gpt-5 · high）；C（claude）', '派发 D；E（codex · gpt-5 · high）', '重试 A（claude · opus · max）'])
   assert.deepEqual(started(en), ['Dispatch A, B (codex · gpt-5 · high); C (claude)', 'Dispatch D; E (codex · gpt-5 · high)', 'Retry A (claude · opus · max)'])
-  // The menu of workers lists each lane's agents in the order they ran.
-  assert.deepEqual(
-    zh.lanes.map((lane) => [lane.tag, lane.agents]),
-    [['', []], ['A', ['codex', 'claude']], ['B', ['codex']], ['C', ['claude']], ['D', []], ['E', ['codex']]]
-  )
   const round = (graph: typeof zh, id: string) => graph.rows.find((row) => row.key === `r:${id}`)!.detail?.note
   assert.equal(round(zh, 'cA'), 'agent：codex · 模型：gpt-5 · effort：high · 状态：完成')
   assert.equal(round(en, 'cC'), 'agent: claude · Status: Done')

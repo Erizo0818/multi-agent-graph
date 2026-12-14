@@ -39,8 +39,6 @@ export type Lane = {
   color: string
   hidden: boolean
   status: NodeStatus
-  /** The agents of the lane's dispatches, in the order they started. */
-  agents: string[]
 }
 
 export type RowKind = 'start' | 'dispatch' | 'merge' | 'wait' | 'round' | 'step' | 'gap'
@@ -198,8 +196,7 @@ export function buildGraph(
       tag: tags[index],
       color: LANE_COLORS[index % LANE_COLORS.length],
       hidden: hidden.has(lane.id),
-      status: dispatchStatus(rounds[rounds.length - 1]),
-      agents: [...new Set(rounds.map((round) => round.agent).filter((agent): agent is string => agent !== null))]
+      status: dispatchStatus(rounds[rounds.length - 1])
     }
   })
   const laneById = new Map<string, Lane>(workerLanes.map((lane) => [lane.id, lane]))
@@ -394,8 +391,7 @@ export function buildGraph(
     tag: '',
     color: COORDINATOR_COLOR,
     hidden: false,
-    status: liveDispatches.length ? 'waiting' : 'done',
-    agents: []
+    status: liveDispatches.length ? 'waiting' : 'done'
   }
   return {
     lanes: [coordinator, ...workerLanes],
