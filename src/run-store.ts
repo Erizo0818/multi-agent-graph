@@ -159,6 +159,11 @@ async function poll(state: RunState): Promise<RunSnapshot> {
   return state.snapshot
 }
 
+/** The `worker-list` rows of a Run: the ones held for a Run this worker reads anyway, else one read. */
+export async function runRows(runId: string): Promise<Raw[]> {
+  return states.get(runId)?.rows ?? readRows(runId)
+}
+
 /** The snapshot the last read produced. Runs no command. */
 export function peekSnapshot(runId: string): RunSnapshot | null {
   return states.get(runId)?.snapshot ?? null

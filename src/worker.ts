@@ -9,6 +9,7 @@ import { dispatchStatus } from './lib/model'
 import { errorMessage } from './lib/errors'
 import { TEXT, type Lang } from './lib/i18n'
 import { isCliId } from './lib/normalize'
+import { placeRuns, readProjects } from './project-store'
 import type { PeekedRun } from './protocol'
 import { listRuns, loadSnapshot, loadSnapshotIfChanged, loadSteps, peekSnapshot } from './run-store'
 
@@ -110,6 +111,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     seen('dispatch.steps')
     const root = typeof input?.root === 'string' ? input.root : null
     return loadSteps(requireId(input?.dispatchId, 'dispatchId'), root, input?.refresh === true)
+  })
+
+  orca.panels.handle('projects.read', async (input) => {
+    seen('projects.read')
+    return readProjects(orca, input?.refresh === true)
+  })
+
+  orca.panels.handle('runs.places', async (input) => {
+    seen('runs.places')
+    const runIds = Array.isArray(input?.runIds) ? [...new Set(input.runIds.filter(isCliId))].slice(0, 60) : []
+    return placeRuns(orca, runIds)
   })
 
   orca.panels.handle('view.get', readView)

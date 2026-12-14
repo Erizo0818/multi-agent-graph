@@ -1,6 +1,7 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
 import type { Lang } from './lib/i18n'
 import type { RunInfo, RunSnapshot, StepsResult } from './lib/model'
+import type { ProjectEntry, RunPlace } from './lib/projects'
 import type { ViewState } from './lib/view'
 import type { CliStats } from './orca-cli'
 
@@ -33,6 +34,16 @@ export type PeekedRun = {
   dispatches: { id: string; task: string; status: string; workerState: string; activity: string; shown: string }[]
 }
 
+/**
+ * The projects the filter offers, and the project of the focused workspace. `focused` is false
+ * when no workspace is focused; `focus` is null then, and also when the workspace has no project.
+ * `ok` is false when Orca does not allow or offer the workspace reads.
+ */
+export type ProjectsAnswer = { ok: true; focused: boolean; focus: string | null; projects: ProjectEntry[] } | { ok: false; reason: string }
+
+/** Where each Run that could be read belongs, by Run id. */
+export type PlacesAnswer = { ok: boolean; reason?: string; places: Record<string, RunPlace> }
+
 /** One graph row as text, for checking the graph without looking at the panel. */
 export type RowDump = { time: string; utc: string; lane: string; kind: string; status: string; label: string; meta: string }
 
@@ -52,6 +63,10 @@ declare module 'orca' {
     'run.snapshot': { input: { runId: string; mode: 'load' | 'poll' | 'refresh'; known?: string }; output: RunSnapshot | null }
     /** The steps of one dispatch; `root` is the worker's workspace folder. */
     'dispatch.steps': { input: { dispatchId: string; root?: string | null; refresh?: boolean }; output: StepsResult }
+    /** Orca's projects and the focused one; `refresh` reads Orca's lists again. */
+    'projects.read': { input: { refresh?: boolean }; output: ProjectsAnswer }
+    /** Which projects the workers of these Runs ran in: one `worker-list` per Run this worker does not hold. */
+    'runs.places': { input: { runIds: string[] }; output: PlacesAnswer }
     'view.get': { output: ViewState }
     /** Merges the given fields into the stored view; an open panel redraws. */
     'view.set': { input: Partial<ViewState>; output: ViewState }
