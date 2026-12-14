@@ -19,13 +19,26 @@ export type TranscriptMessage = {
   from?: { orchestration?: { message?: string; dispatchId?: string } } | null
 }
 
-export type ToolLine = { name: string; arg: string; failed: boolean }
+/** `saved`: the call read the saved full output of the last command; `arg` is then empty. */
+export type ToolLine = { name: string; arg: string; failed: boolean; saved?: true }
+
+/**
+ * What a step did, as a key and its parameters. The text is made where the step is drawn, so a
+ * cached step follows the language of the panel.
+ */
+export type StepLabel =
+  | { key: 'task' | 'message' | 'report' | 'ask' | 'reply' | 'think' | 'readSaved' }
+  | { key: 'read'; file: string }
+  | { key: 'readFiles'; count: number }
+  | { key: 'commands'; first: string; count: number }
+  /** A command, a tool argument, or tool names with their counts: shown as it is. */
+  | { key: 'raw'; text: string }
 
 export type Step = {
   ts: number
   end: number
   kind: 'task' | 'step'
-  label: string
+  label: StepLabel
   /** The label is a shell command: draw it in the monospace font. */
   mono: boolean
   /** First sentence of the reasoning text. */
@@ -42,11 +55,10 @@ const ARG_LIMIT = 92
 const COMMAND_KEYS = ['command', 'cmd', 'CommandLine']
 const PATH_KEYS = ['file_path', 'path', 'filePath', 'AbsolutePath']
 const OTHER_KEYS = ['pattern', 'query', 'url', 'prompt', 'description']
-const SAVED_OUTPUT_TEXT = '（上一条命令的完整输出）'
 const SAVED_OUTPUT = /(?:\/\.system_generated\/steps\/\d+\/output\.txt|\/agy-sessions\/.*\/output\.txt)$/
 
 type ToolKind = 'exec' | 'read' | 'other'
-type RawTool = { name: string; kind: ToolKind; full: string; failed: boolean }
+type RawTool = { name: string; kind: ToolKind; full: string; failed: boolean; saved?: true }
 type RawStep = { ts: number; end: number; kind: 'task' | 'step'; first: boolean; think: string; text: string; tools: RawTool[] }
 
 function stringField(record: Record<string, unknown>, keys: string[]): string | null {
@@ -84,7 +96,7 @@ function rawTool(block: TranscriptBlock, root: string | null): RawTool {
   if (command !== null) return { name, kind: 'exec', full: clean(command, root), failed }
   const path = stringField(record, PATH_KEYS)
   if (path !== null) {
-    if (SAVED_OUTPUT.test(path)) return { name, kind: 'read', full: SAVED_OUTPUT_TEXT, failed }
+    if (SAVED_OUTPUT.test(path)) return { name, kind: 'read', full: '', failed, saved: true }
     const relative = clean(path, root)
     // Why: a path outside the workspace is long and says little; its file name is enough.
     const shown = relative.startsWith('/') || relative.startsWith('~') ? baseName(relative) : relative
@@ -114,27 +126,24 @@ function isReport(tools: RawTool[]): boolean {
   return Boolean(last && last.kind === 'exec' && CUT_SHORT.test(last.full) && BODY_FIRST.test(last.full))
 }
 
-function labelOf(step: RawStep): { label: string; mono: boolean } {
-  if (step.kind === 'task') return { label: step.first ? '收到任务说明' : '收到消息', mono: false }
+function labelOf(step: RawStep): { label: StepLabel; mono: boolean } {
+  const plain = (label: StepLabel): { label: StepLabel; mono: boolean } => ({ label, mono: false })
+  if (step.kind === 'task') return plain({ key: step.first ? 'task' : 'message' })
   const tools = step.tools
-  if (isReport(tools)) return { label: '发送 worker_done 报告', mono: false }
-  if (tools.some((tool) => tool.kind === 'exec' && /orchestration\s+ask\b/.test(tool.full))) {
-    return { label: '向协调者提问', mono: false }
-  }
-  if (tools.length === 0) return { label: step.text ? '写回复' : '思考', mono: false }
+  if (isReport(tools)) return plain({ key: 'report' })
+  if (tools.some((tool) => tool.kind === 'exec' && /orchestration\s+ask\b/.test(tool.full))) return plain({ key: 'ask' })
+  if (tools.length === 0) return plain({ key: step.text ? 'reply' : 'think' })
   if (tools.length === 1) {
     const only = tools[0]
-    if (only.full === SAVED_OUTPUT_TEXT) return { label: '读上一条命令的完整输出', mono: false }
-    if (only.kind === 'read') return { label: `读 ${baseName(only.full)}`, mono: false }
-    return { label: clip(only.full || only.name, 54), mono: only.kind === 'exec' }
+    if (only.saved) return plain({ key: 'readSaved' })
+    if (only.kind === 'read') return plain({ key: 'read', file: baseName(only.full) })
+    return { label: { key: 'raw', text: clip(only.full || only.name, 54) }, mono: only.kind === 'exec' }
   }
-  if (tools.every((tool) => tool.kind === 'read')) return { label: `读 ${tools.length} 个文件`, mono: false }
-  if (tools.every((tool) => tool.kind === 'exec')) {
-    return { label: `${tools[0].full.slice(0, 40)}… 等 ${tools.length} 条命令`, mono: false }
-  }
+  if (tools.every((tool) => tool.kind === 'read')) return plain({ key: 'readFiles', count: tools.length })
+  if (tools.every((tool) => tool.kind === 'exec')) return plain({ key: 'commands', first: tools[0].full.slice(0, 40), count: tools.length })
   const counts = new Map<string, number>()
   for (const tool of tools) counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1)
-  return { label: [...counts].map(([name, count]) => `${name} ×${count}`).join(' · '), mono: false }
+  return plain({ key: 'raw', text: [...counts].map(([name, count]) => `${name} ×${count}`).join(' · ') })
 }
 
 /** True when the transcript window starts after the worker's first message. */
@@ -193,7 +202,12 @@ export function splitSteps(
     ...labelOf(step),
     think: firstSentence(step.think),
     text: clip(step.text.trim().replace(/\s+/g, ' '), 150),
-    tools: step.tools.slice(0, MAX_TOOL_LINES).map((tool) => ({ name: tool.name, arg: clip(tool.full, ARG_LIMIT), failed: tool.failed })),
+    tools: step.tools.slice(0, MAX_TOOL_LINES).map((tool) => ({
+      name: tool.name,
+      arg: clip(tool.full, ARG_LIMIT),
+      failed: tool.failed,
+      ...(tool.saved ? { saved: true as const } : {})
+    })),
     toolCount: step.tools.length
   }))
 }

@@ -40,7 +40,7 @@ const LOG_FLUSH_MS = 300
 const RETRY_BASE_MS = 3_000
 const RETRY_MAX_MS = 30_000
 /** Bump the version when a cached shape changes; older entries are dropped on load. */
-const CACHE_PREFIX = 'mag:4:'
+const CACHE_PREFIX = 'mag:5:'
 const OLD_CACHE_PREFIX = 'mag:'
 const CACHE_LIMIT = 80
 

@@ -12,6 +12,7 @@ import {
   type StepsResult,
   type TaskInfo
 } from './model'
+import type { StepLabel } from './steps'
 import { formatDuration } from './time'
 
 export const COORDINATOR = 'coordinator'
@@ -126,6 +127,24 @@ function laneOfDispatch(dispatch: DispatchInfo, byId: Map<string, DispatchInfo>)
 /** How a round starts. It is part of a row key, so it is never a translated word. */
 type Verb = 'dispatch' | 'follow' | 'retry'
 const VERB_TEXT: Record<Verb, string> = { dispatch: '派发', follow: '跟进', retry: '重试' }
+
+const STEP_TEXT: Record<Exclude<StepLabel['key'], 'read' | 'readFiles' | 'commands' | 'raw'>, string> = {
+  task: '收到任务说明',
+  message: '收到消息',
+  report: '发送 worker_done 报告',
+  ask: '向协调者提问',
+  reply: '写回复',
+  think: '思考',
+  readSaved: '读上一条命令的完整输出'
+}
+
+export function stepText(label: StepLabel): string {
+  if (label.key === 'raw') return label.text
+  if (label.key === 'read') return `读 ${label.file}`
+  if (label.key === 'readFiles') return `读 ${label.count} 个文件`
+  if (label.key === 'commands') return `${label.first}… 等 ${label.count} 条命令`
+  return STEP_TEXT[label.key]
+}
 
 function joinTags(tags: string[]): string {
   return tags.join('、')
@@ -300,7 +319,7 @@ export function buildGraph(
         lane,
         kind: 'step',
         status: !settled && last ? status : 'done',
-        label: step.label,
+        label: stepText(step.label),
         mono: step.mono,
         // Why: a single call is the label itself; the count only helps when there are several.
         meta: step.toolCount > 1 ? `${step.toolCount} 次调用` : undefined,
@@ -308,7 +327,7 @@ export function buildGraph(
         open: isOpen(key),
         detail: {
           note: step.think || step.text || undefined,
-          lines: step.tools,
+          lines: step.tools.map((tool) => ({ name: tool.name, arg: tool.saved ? '（上一条命令的完整输出）' : tool.arg, failed: tool.failed })),
           more: Math.max(0, step.toolCount - step.tools.length)
         }
       })

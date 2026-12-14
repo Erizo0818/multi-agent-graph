@@ -53,10 +53,10 @@ test('a step is one reasoning message plus what follows it', () => {
   assert.deepEqual(
     steps.map((step) => [step.kind, step.label, step.toolCount]),
     [
-      ['task', '收到任务说明', 0],
-      ['step', 'git diff --stat -- docs/', 1],
-      ['step', '读 2 个文件', 2],
-      ['step', '写回复', 0]
+      ['task', { key: 'task' }, 0],
+      ['step', { key: 'raw', text: 'git diff --stat -- docs/' }, 1],
+      ['step', { key: 'readFiles', count: 2 }, 2],
+      ['step', { key: 'reply' }, 0]
     ]
   )
   assert.equal(steps[1].mono, true)
@@ -105,19 +105,21 @@ test('labels: single read, mixed tools, several commands, report, saved output',
   assert.deepEqual(
     steps.map((step) => step.label),
     [
-      '读 AGENTS.md',
-      'read_file ×1 · execute ×2',
-      'rg -n foo docs/… 等 2 条命令',
-      '发送 worker_done 报告',
-      '读上一条命令的完整输出',
-      '发送 worker_done 报告',
-      '发送 worker_done 报告',
-      'note="$(cat <<\'EOF\' hello EOF )"; echo "$note"',
-      'NODE_ENV=production node build.js --all … (truncated)',
-      'body_count=3; echo "$(cat notes.txt)"'
+      { key: 'read', file: 'AGENTS.md' },
+      { key: 'raw', text: 'read_file ×1 · execute ×2' },
+      { key: 'commands', first: 'rg -n foo docs/', count: 2 },
+      { key: 'report' },
+      { key: 'readSaved' },
+      { key: 'report' },
+      { key: 'report' },
+      { key: 'raw', text: 'note="$(cat <<\'EOF\' hello EOF )"; echo "$note"' },
+      { key: 'raw', text: 'NODE_ENV=production node build.js --all … (truncated)' },
+      { key: 'raw', text: 'body_count=3; echo "$(cat notes.txt)"' }
     ]
   )
   assert.equal(steps[0].tools[0].arg, 'AGENTS.md')
+  // The saved output is a mark, not a text: the words for it are chosen where it is drawn.
+  assert.deepEqual(steps[4].tools, [{ name: 'read_file', arg: '', failed: false, saved: true }])
 })
 
 test('only the first tool calls are kept, the count is exact, failures are marked', () => {
@@ -133,7 +135,7 @@ test('long arguments are clipped and whitespace is folded', () => {
   const [step] = splitSteps([reasoning('x'), call('execute', { command: `echo ${'a'.repeat(200)}\n  && true` })])
   assert.equal(step.tools[0].arg.length, 93)
   assert.ok(step.tools[0].arg.endsWith('…'))
-  assert.ok(!step.label.includes('\n'))
+  assert.ok(step.label.key === 'raw' && !step.label.text.includes('\n'))
 })
 
 test('a transcript that does not start with the user message is truncated', () => {
@@ -142,7 +144,7 @@ test('a transcript that does not start with the user message is truncated', () =
   assert.equal(isTruncated([user('ctx_1'), ...tail]), false)
   assert.equal(isTruncated([]), false)
   // The leading messages without a reasoning message still form a step.
-  assert.deepEqual(splitSteps(tail).map((step) => step.label), ['ls', 'pwd'])
+  assert.deepEqual(splitSteps(tail).map((step) => step.label), [{ key: 'raw', text: 'ls' }, { key: 'raw', text: 'pwd' }])
 })
 
 test('a session that served two dispatches is cut at the user message of each', () => {
@@ -158,5 +160,5 @@ test('a session that served two dispatches is cut at the user message of each', 
 
 test('a later user message without a task marker is a message, not the task', () => {
   const steps = splitSteps([user('ctx_1'), reasoning('a'), user('ctx_1', 'reply')])
-  assert.deepEqual(steps.map((step) => step.label), ['收到任务说明', '思考', '收到消息'])
+  assert.deepEqual(steps.map((step) => step.label.key), ['task', 'think', 'message'])
 })

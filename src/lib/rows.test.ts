@@ -1,8 +1,8 @@
 import { assert, test } from 'orca/testing'
 import { layoutRows } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
-import { buildGraph, COORDINATOR, laneTags, shortName, type ViewOptions } from './rows'
-import type { Step } from './steps'
+import { buildGraph, COORDINATOR, laneTags, shortName, stepText, type ViewOptions } from './rows'
+import type { Step, StepLabel } from './steps'
 
 const T0 = Date.UTC(2026, 11, 13, 20, 43, 39)
 const at = (seconds: number, millis = 0): number => T0 + seconds * 1000 + millis
@@ -59,8 +59,8 @@ function reviewRun(): RunSnapshot {
   )
 }
 
-function step(ts: number, label: string, toolCount = 1): Step {
-  return { ts, end: ts, kind: 'step', label, mono: false, think: '', text: '', tools: [], toolCount }
+function step(ts: number, label: string | StepLabel, toolCount = 1): Step {
+  return { ts, end: ts, kind: 'step', label: typeof label === 'string' ? { key: 'raw', text: label } : label, mono: false, think: '', text: '', tools: [], toolCount }
 }
 
 function stepsOf(dispatchId: string, steps: Step[], truncated = false): StepsResult {
@@ -239,6 +239,19 @@ test('row keys hold ids, times and kinds, never a word that is shown', () => {
     `m:${second(360)}:done`
   ])
   assert.ok(keys.every((key) => /^[\x21-\x7e]+$/.test(key)))
+})
+
+test('step labels and the saved output mark become text where the row is built', () => {
+  assert.equal(stepText({ key: 'task' }), '收到任务说明')
+  assert.equal(stepText({ key: 'read', file: 'AGENTS.md' }), '读 AGENTS.md')
+  assert.equal(stepText({ key: 'readFiles', count: 3 }), '读 3 个文件')
+  assert.equal(stepText({ key: 'commands', first: 'rg -n foo docs/', count: 2 }), 'rg -n foo docs/… 等 2 条命令')
+  assert.equal(stepText({ key: 'raw', text: 'ls -la' }), 'ls -la')
+  const saved: Step = { ...step(at(60), { key: 'readSaved' }), tools: [{ name: 'read_file', arg: '', failed: false, saved: true }] }
+  const snapshot = snapshotOf([task('tA', '审查 A')], [dispatch('cA', 'tA', at(35), at(90))])
+  const row = buildGraph(snapshot, { cA: stepsOf('cA', [saved]) }, { ...VIEW, expanded: ['cA'] }).rows.find((item) => item.kind === 'step')
+  assert.equal(row?.label, '读上一条命令的完整输出')
+  assert.deepEqual(row?.detail?.lines, [{ name: 'read_file', arg: '（上一条命令的完整输出）', failed: false }])
 })
 
 test('a stopped worker is cancelled, not failed', () => {
