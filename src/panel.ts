@@ -25,6 +25,8 @@ import {
   type AgentHints
 } from './lib/live'
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
+import { ALL_PROJECTS, CURRENT_PROJECT, pickRun, runsInProject, shownProject, type RunPlace } from './lib/projects'
+import type { ProjectsAnswer } from './protocol'
 import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
 import { normalizeView, toggled, VIEW_KEY, type Direction, type LiveMode, type ViewState } from './lib/view'
@@ -42,6 +44,10 @@ const RUNS_STALE_MS = 60_000
 const LOG_FLUSH_MS = 300
 /** A menu is at least this wide, so that a narrow button still opens a readable one. */
 const MENU_MIN_WIDTH = 260
+/** A Run whose projects could not be read is asked for again after this long. */
+const PLACE_RETRY_MS = 5 * 60_000
+/** `workspace.changed` also comes when terminals open or close; a burst becomes one read. */
+const WORKSPACE_SETTLE_MS = 300
 const RETRY_BASE_MS = 3_000
 const RETRY_MAX_MS = 30_000
 /** Bump the version when a cached shape changes; older entries are dropped on load. */
@@ -51,6 +57,7 @@ const CACHE_LIMIT = 80
 
 const byId = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 const runPick = byId<HTMLButtonElement>('run-pick')
+const projectPick = byId<HTMLButtonElement>('project-pick')
 const workersPick = byId<HTMLButtonElement>('workers-pick')
 const bar = runPick.parentElement as HTMLElement
 const detailBox = byId<HTMLInputElement>('detail')
@@ -107,6 +114,15 @@ let lang: Lang = 'zh'
 let text = TEXT[lang]
 let langKey = ''
 let runs: RunInfo[] = cacheRead<RunInfo[]>('runs') ?? []
+/** What the worker last said about Orca's projects and the focused one; null until it answers. */
+let projects: ProjectsAnswer | null = cacheRead<ProjectsAnswer>('projects')
+/** The projects of each Run's workers, by Run id. A Run is read once, then when its dispatches change. */
+let places: Record<string, RunPlace> = cacheRead<Record<string, RunPlace>>('places') ?? {}
+/** When each Run's projects were last asked for and not answered. */
+const placeFailedAt: Record<string, number> = {}
+let workspaceTimer: ReturnType<typeof setTimeout> | undefined
+let projectsReading: Promise<void> | null = null
+let projectsAgain = false
 let runsLoaded = false
 let runsLoadedAt = 0
 let snapshot: RunSnapshot | null = null
@@ -238,9 +254,60 @@ function tracked<T>(work: Promise<T>, quiet = false): Promise<T> {
   })
 }
 
+/**
+ * The project whose Runs are listed, or null for all of them. Without the workspace reads (no
+ * `workspace:read`, or an older Orca) every Run is listed.
+ */
+function activeProject(): string | null {
+  if (projects && !projects.ok) return null
+  const known = projects ? new Set(projects.projects.map((entry) => entry.key)) : null
+  return shownProject(view.project, projects?.focus ?? null, known)
+}
+
+function projectName(key: string): string {
+  return (projects?.ok && projects.projects.find((entry) => entry.key === key)?.name) || text.projectUnknown
+}
+
+/** The Runs of the active project, newest first. */
+function shownRuns(): RunInfo[] {
+  return runsInProject(runs, places, activeProject())
+}
+
+/** The selected Run: the one the view names while the active project lists it, else its newest. */
 function currentRunId(): string | null {
-  if (view.runId && (!runsLoaded || runs.some((run) => run.id === view.runId))) return view.runId
-  return (runs.find((run) => !run.legacy) ?? runs[0])?.id ?? null
+  if (view.runId && !runsLoaded) return view.runId
+  return pickRun(view.runId, shownRuns())
+}
+
+/** Puts a Run's cached copy on screen at once, before it is read again. */
+function showRun(runId: string | null): void {
+  if ((snapshot?.run.id ?? null) === runId) return
+  snapshot = runId ? cacheRead<RunSnapshot>(`snap:${runId}`) : null
+  steps = {}
+  hints = {}
+  pendingSteps.clear()
+  render()
+}
+
+/**
+ * A change of project, focus or Run list can select another Run. Shows it from the cache at once
+ * and reads it; otherwise redraws for the change.
+ */
+function followSelection(before: string | null): void {
+  const now = currentRunId()
+  if (now === before) {
+    render()
+    return
+  }
+  scrollToNewest()
+  showRun(now)
+  void enqueue(() => loadRun('load'))
+}
+
+function chooseProject(choice: string): void {
+  const before = currentRunId()
+  setView({ project: choice, menu: null })
+  followSelection(before)
 }
 
 function setView(patch: Partial<ViewState>): void {
@@ -264,20 +331,107 @@ async function loadRuns(quiet = false): Promise<boolean> {
   runsLoaded = true
   runsLoadedAt = Date.now()
   cacheWrite('runs', runs)
+  const listed = new Set(runs.map((run) => run.id))
+  for (const runId of Object.keys(places)) if (!listed.has(runId)) delete places[runId]
+  await loadPlaces(unplacedRuns(), quiet)
   renderToolbar()
   renderMenu()
   return currentRunId() !== before
 }
 
+/** Runs not placed in a project yet. A legacy Run has no workers to place. */
+function unplacedRuns(): string[] {
+  const now = Date.now()
+  return runs.filter((run) => !run.legacy && !places[run.id] && now - (placeFailedAt[run.id] ?? 0) > PLACE_RETRY_MS).map((run) => run.id)
+}
+
+/** Asks which projects these Runs' workers ran in. Only once Orca allows the workspace reads. */
+async function loadPlaces(runIds: string[], quiet: boolean): Promise<void> {
+  if (!runIds.length || projects?.ok !== true) return
+  try {
+    const answer = await tracked(orca.plugin.request('runs.places', { runIds }), quiet)
+    if (!answer.ok) return
+    Object.assign(places, answer.places)
+    for (const runId of runIds) {
+      if (answer.places[runId]) delete placeFailedAt[runId]
+      else placeFailedAt[runId] = Date.now()
+    }
+    cacheWrite('places', places)
+    log(`read reason=places runs=${runIds.length} placed=${Object.keys(answer.places).length}`)
+  } catch (error) {
+    for (const runId of runIds) placeFailedAt[runId] = Date.now()
+    log(`places failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/**
+ * The selected Run is read anyway: when its dispatches change, the worker places it again from
+ * the rows it holds, with no command. It may turn out to be in another project.
+ */
+async function placeRead(fresh: RunSnapshot): Promise<void> {
+  const runId = fresh.run.id
+  if (fresh.run.legacy || places[runId]?.dispatches === fresh.dispatches.length) return
+  if (Date.now() - (placeFailedAt[runId] ?? 0) < 60_000) return
+  await loadPlaces([runId], true)
+  if (currentRunId() !== runId) followSelection(runId)
+}
+
+/**
+ * Reads Orca's projects and the focused one, and places the Runs not placed yet. With `follow`
+ * it also shows the Run this selects; a caller that reads the Run next passes false.
+ */
+async function loadProjects(refresh: boolean, quiet = true, follow = true): Promise<void> {
+  const before = currentRunId()
+  const known = JSON.stringify(projects)
+  let answer: ProjectsAnswer
+  try {
+    answer = await tracked(orca.plugin.request('projects.read', { refresh }), quiet)
+  } catch (error) {
+    log(`projects failed: ${error instanceof Error ? error.message : String(error)}`)
+    return
+  }
+  projects = answer
+  if (JSON.stringify(answer) !== known) {
+    cacheWrite('projects', answer)
+    log(answer.ok ? `projects focus=${answer.focus ?? '-'} focused=${answer.focused} count=${answer.projects.length}` : `projects unavailable: ${answer.reason}`)
+  }
+  await loadPlaces(unplacedRuns(), quiet)
+  if (!follow) render()
+  else if (JSON.stringify(answer) !== known || currentRunId() !== before) followSelection(before)
+}
+
+/** Reads the projects again soon; calls made while a read runs are folded into one more. */
+function readProjectsSoon(): void {
+  if (projectsReading) {
+    projectsAgain = true
+    return
+  }
+  projectsReading = loadProjects(false).finally(() => {
+    projectsReading = null
+    if (!projectsAgain) return
+    projectsAgain = false
+    readProjectsSoon()
+  })
+}
+
+function onWorkspaceChanged(): void {
+  clearTimeout(workspaceTimer)
+  workspaceTimer = setTimeout(readProjectsSoon, WORKSPACE_SETTLE_MS)
+}
+
+/** Hears focus changes. Without `workspace:read` Orca refuses, and every Run is listed. */
+async function subscribeWorkspace(): Promise<void> {
+  try {
+    await orca.host.call('events.subscribe', { event: 'workspace.changed' })
+    orca.on('workspace.changed', onWorkspaceChanged)
+  } catch (error) {
+    log(`workspace events unavailable: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 async function loadRun(mode: 'load' | 'poll' | 'refresh'): Promise<void> {
   const runId = currentRunId()
-  if (snapshot?.run.id !== runId) {
-    snapshot = runId ? cacheRead<RunSnapshot>(`snap:${runId}`) : null
-    steps = {}
-    hints = {}
-    pendingSteps.clear()
-    render()
-  }
+  showRun(runId)
   if (!runId) return
   // Why: a finished Run is read as well, because its coordinator can add work to it and Orca
   // marks that nowhere else. With the digest an unchanged Run costs one command.
@@ -290,6 +444,7 @@ async function loadRun(mode: 'load' | 'poll' | 'refresh'): Promise<void> {
   snapshot = fresh
   cacheWrite(`snap:${runId}`, fresh, true)
   render()
+  await placeRead(fresh)
 }
 
 async function fetchSteps(ids: string[], refresh = false, quiet = false): Promise<void> {
@@ -546,8 +701,16 @@ function watchClock(): void {
 }
 
 async function refreshAll(): Promise<void> {
-  log('read reason=manual what=runs+run+steps')
+  log('read reason=manual what=projects+runs+run+steps')
+  const before = currentRunId()
+  // Why: a Run with work still open may have started workers in another project since. A settled
+  // Run is not read again, and the selected Run is placed from its own read below. Taken before
+  // the Run list is read, which places new Runs itself.
+  const open = new Set(runs.filter((run) => !run.legacy && run.id !== before && places[run.id] && !places[run.id].settled).map((run) => run.id))
+  await loadProjects(true, false, false)
   await loadRuns()
+  await loadPlaces(runs.filter((run) => open.has(run.id)).map((run) => run.id), false)
+  if (currentRunId() !== before) scrollToNewest()
   await loadRun('refresh')
   lastRefreshAt = Date.now()
   for (const dispatchId of Object.keys(steps)) if ('error' in (steps[dispatchId] ?? {})) delete steps[dispatchId]
@@ -555,6 +718,7 @@ async function refreshAll(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  await loadProjects(false, false, false)
   await loadRuns()
   await loadRun('load')
   lastRefreshAt = Date.now()
@@ -810,16 +974,30 @@ function renderGraph(): void {
   const runId = currentRunId()
   graphRoot.dataset.dir = view.dir
   if (!graph) {
-    drawnKey = ''
     rowNodes.clear()
-    const message = !runId
-      ? runsLoaded
-        ? text.noRuns
-        : text.loadingRuns
-      : lastError
-        ? text.readFailed(errorText(lang, lastError))
-        : text.loadingRun
-    graphRoot.replaceChildren(el('div', 'empty', message))
+    const project = activeProject()
+    // Why: the active project has no Run while others do. One click lists them all.
+    const offerAll = !runId && runsLoaded && runs.length > 0 && project !== null
+    const message = offerAll
+      ? text.projectEmpty(projectName(project))
+      : !runId
+        ? runsLoaded
+          ? text.noRuns
+          : text.loadingRuns
+        : lastError
+          ? text.readFailed(errorText(lang, lastError))
+          : text.loadingRun
+    // Why: drawn again only when it changes, so that a click on its button is never lost.
+    const key = JSON.stringify(['empty', message, offerAll])
+    if (key === drawnKey) return
+    drawnKey = key
+    const box = el('div', 'empty', message)
+    if (offerAll) {
+      const button = box.appendChild(el('button', 'link', text.showAllProjects))
+      button.type = 'button'
+      button.onclick = () => chooseProject(ALL_PROJECTS)
+    }
+    graphRoot.replaceChildren(box)
     return
   }
   const lanes = graph.lanes.filter((lane) => !lane.hidden)
@@ -877,6 +1055,11 @@ function renderToolbar(): void {
   const runText = run ? run.objective : runsLoaded ? text.noRun : '…'
   writePick(runPick, runText, text.runTitle(run ? `${run.objective}${text.paren(run.id)}` : runText))
   runPick.setAttribute('aria-expanded', String(view.menu === 'run'))
+  const project = activeProject()
+  const projectText = project === null ? text.projectAll : projectName(project)
+  writePick(projectPick, projectText, text.projectTitle(view.project === CURRENT_PROJECT ? `${text.projectCurrent}${text.paren(currentNote())}` : projectText))
+  projectPick.classList.toggle('on', view.project !== CURRENT_PROJECT)
+  projectPick.setAttribute('aria-expanded', String(view.menu === 'project'))
   const workers = graph?.lanes.filter((lane) => lane.id !== COORDINATOR) ?? []
   const shown = workers.filter((lane) => !lane.hidden)
   const workersText =
@@ -939,8 +1122,48 @@ const STATUS_VAR: Record<string, string> = {
   idle: 'idle'
 }
 
+/** What "current project" means now: the focused workspace's project, or why every Run is listed. */
+function currentNote(): string {
+  if (!projects) return text.loading
+  if (!projects.ok) return text.projectDenied
+  if (!projects.focused) return text.projectNoFocus
+  return projects.focus === null ? text.projectNoProject : projectName(projects.focus)
+}
+
 function menuPick(): HTMLButtonElement | null {
-  return view.menu === 'run' ? runPick : view.menu === 'workers' ? workersPick : null
+  return view.menu === 'run' ? runPick : view.menu === 'project' ? projectPick : view.menu === 'workers' ? workersPick : null
+}
+
+/**
+ * The project menu: the current project, all projects, then each project with a Run. The
+ * chosen project and the focused one are listed even without a Run.
+ */
+function projectItems(): HTMLElement[] {
+  const placedIn = (key: string): number => runs.filter((run) => places[run.id]?.keys.includes(key)).length
+  const current = menuItem({ checked: view.project === CURRENT_PROJECT, title: text.projectCurrent, sub: currentNote() })
+  current.onclick = () => chooseProject(CURRENT_PROJECT)
+  const unplaced = runs.filter((run) => places[run.id] && !places[run.id].empty && !places[run.id].keys.length).length
+  const all = menuItem({
+    checked: view.project === ALL_PROJECTS,
+    title: text.projectAll,
+    sub: [text.projectRuns(runs.length), unplaced ? text.projectUnplaced(unplaced) : ''].filter(Boolean).join(' · ')
+  })
+  all.onclick = () => chooseProject(ALL_PROJECTS)
+  const items: HTMLElement[] = [current, all]
+  const entries = projects?.ok ? projects.projects : []
+  const wanted = (key: string): boolean => placedIn(key) > 0 || key === view.project || key === (projects?.ok ? projects.focus : null)
+  const listed = entries.filter((entry) => wanted(entry.key))
+  if (!listed.some((entry) => entry.key === view.project) && view.project !== CURRENT_PROJECT && view.project !== ALL_PROJECTS) {
+    listed.push({ key: view.project, name: text.projectUnknown, host: null })
+  }
+  if (listed.length) items.push(el('div', 'sep'))
+  for (const entry of listed) {
+    const host = entry.host && entry.host !== 'local' ? entry.host : ''
+    const item = menuItem({ checked: view.project === entry.key, title: entry.name, sub: [text.projectRuns(placedIn(entry.key)), host].filter(Boolean).join(' · ') })
+    item.onclick = () => chooseProject(entry.key)
+    items.push(item)
+  }
+  return items
 }
 
 /** Puts the menu under its button: at least `MENU_MIN_WIDTH` wide, and never past the toolbar. */
@@ -961,16 +1184,21 @@ function renderMenu(): void {
   // Why: a render that changes nothing in the menu leaves its buttons alone, for the same reason.
   const key = JSON.stringify(
     view.menu === 'run'
-      ? ['run', lang, currentRunId(), runsLoaded, runs]
-      : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
+      ? ['run', lang, currentRunId(), runsLoaded, shownRuns()]
+      : view.menu === 'project'
+        ? ['project', lang, view.project, projects, runs.map((run) => [run.id, places[run.id]])]
+        : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
   )
   if (key === menuKey) return
   menuKey = key
   const items: HTMLElement[] = []
-  if (view.menu === 'run') {
+  if (view.menu === 'project') {
+    items.push(...projectItems())
+  } else if (view.menu === 'run') {
     const selected = currentRunId()
-    const newest = runs.find((run) => !run.legacy)?.id
-    for (const run of runs) {
+    const shown = shownRuns()
+    const newest = shown.find((run) => !run.legacy)?.id
+    for (const run of shown) {
       const when = run.createdAt !== null ? formatDayTime(run.createdAt) : ''
       const item = menuItem({
         checked: run.id === selected,
@@ -986,7 +1214,7 @@ function renderMenu(): void {
       }
       items.push(item)
     }
-    if (!runs.length) items.push(el('div', 'empty', runsLoaded ? text.noRun : text.loading))
+    if (!shown.length) items.push(el('div', 'empty', !runsLoaded ? text.loading : runs.length ? text.noRunInProject : text.noRun))
   } else {
     const workers = graph?.lanes.filter((lane) => lane.id !== COORDINATOR) ?? []
     const others = view.hidden.filter((id) => !workers.some((lane) => lane.id === id))
@@ -1104,6 +1332,7 @@ graphRoot.addEventListener('keydown', (event) => {
   activate(event.target)
 })
 runPick.onclick = () => setView({ menu: view.menu === 'run' ? null : 'run' })
+projectPick.onclick = () => setView({ menu: view.menu === 'project' ? null : 'project' })
 workersPick.onclick = () => setView({ menu: view.menu === 'workers' ? null : 'workers' })
 detailBox.onchange = () => setView({ detail: detailBox.checked })
 refreshButton.onclick = () => void enqueue(refreshAll)
@@ -1143,15 +1372,15 @@ new ResizeObserver(placeMenu).observe(bar)
 async function adoptStoredView(): Promise<void> {
   const stored = normalizeView(await orca.storage.get(VIEW_KEY).catch(() => null))
   if (stored.rev <= view.rev) return
-  const runChanged = stored.runId !== view.runId
+  const before = currentRunId()
   const modeChanged = stored.live !== view.live
   const turned = stored.dir !== view.dir
   view = stored
   cacheWrite('view', { ...view, menu: null })
   if (modeChanged) applyMode()
-  if (runChanged || turned) scrollToNewest()
-  render()
-  if (runChanged) void enqueue(() => loadRun('load'))
+  if (turned) scrollToNewest()
+  // Why: a new Run or project in the view can select another Run.
+  followSelection(before)
 }
 
 orca.storage.onDidChange(({ key }) => {
@@ -1166,3 +1395,4 @@ render()
 void adoptStoredView()
 void enqueue(start)
 void subscribe()
+void subscribeWorkspace()
