@@ -25,11 +25,11 @@ import {
   type AgentHints
 } from './lib/live'
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
-import { ALL_PROJECTS, CURRENT_PROJECT, hostKey, pickRun, runsInProject, shownProject, workspaceLabel, type RunPlace, type WorkspaceLabel } from './lib/projects'
+import { ALL_PROJECTS, CURRENT_PROJECT, dispatchesApart, hostKey, pickRun, runsInProject, shownProject, workspaceLabel, type RunPlace, type WorkspaceLabel } from './lib/projects'
 import type { ProjectsAnswer } from './protocol'
 import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
-import { normalizeView, toggled, VIEW_KEY, type Direction, type LiveMode, type ViewState } from './lib/view'
+import { normalizeView, showListed, toggled, VIEW_KEY, type Direction, type LiveMode, type ViewState } from './lib/view'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const MID = 13
@@ -270,6 +270,12 @@ function projectName(key: string): string {
   return (projects?.ok && projects.projects.find((entry) => entry.key === key)?.name) || text.projectUnknown
 }
 
+/** The name of the project whose Runs are shown, or "All projects". */
+function projectShownName(): string {
+  const project = activeProject()
+  return project === null ? text.projectAll : projectName(project)
+}
+
 /** The Runs of the active project, newest first. */
 function shownRuns(): RunInfo[] {
   return runsInProject(runs, places, activeProject())
@@ -375,7 +381,8 @@ async function placeRead(fresh: RunSnapshot): Promise<void> {
   if (fresh.run.legacy || places[runId]?.dispatches === fresh.dispatches.length) return
   if (Date.now() - (placeFailedAt[runId] ?? 0) < 60_000) return
   await loadPlaces([runId], true)
-  if (currentRunId() !== runId) followSelection(runId)
+  // Why: a new dispatch may be in another project, so the graph is drawn again either way.
+  followSelection(runId)
 }
 
 /**
@@ -1201,7 +1208,14 @@ function renderMenu(): void {
       ? ['run', lang, currentRunId(), runsLoaded, shownRuns()]
       : view.menu === 'project'
         ? ['project', lang, view.project, projects, runs.map((run) => [run.id, places[run.id]])]
-        : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden, laneWorkspace(lane)])]
+        : [
+            'workers',
+            lang,
+            view.hidden,
+            graph?.summary.apartWorkers,
+            projectShownName(),
+            graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden, laneWorkspace(lane)])
+          ]
   )
   if (key === menuKey) return
   menuKey = key
@@ -1231,7 +1245,7 @@ function renderMenu(): void {
     if (!shown.length) items.push(el('div', 'empty', !runsLoaded ? text.loading : runs.length ? text.noRunInProject : text.noRun))
   } else {
     const workers = graph?.lanes.filter((lane) => lane.id !== COORDINATOR) ?? []
-    const others = view.hidden.filter((id) => !workers.some((lane) => lane.id === id))
+    const others = showListed(view.hidden, workers.map((lane) => lane.id))
     const all = menuItem({ checked: workers.every((lane) => !lane.hidden), title: text.showAll })
     all.onclick = () => setView({ hidden: others })
     items.push(all, el('div', 'sep'))
@@ -1251,7 +1265,9 @@ function renderMenu(): void {
       item.onclick = () => setView({ hidden: toggled(view.hidden, lane.id) })
       items.push(item)
     }
-    if (!workers.length) items.push(el('div', 'empty', text.noWorkers))
+    if (!workers.length && !graph?.summary.apartWorkers) items.push(el('div', 'empty', text.noWorkers))
+    const apartWorkers = graph?.summary.apartWorkers ?? 0
+    if (apartWorkers) items.push(el('div', 'empty', text.workersApart(apartWorkers, projectShownName())))
   }
   menu.replaceChildren(...items)
 }
@@ -1288,6 +1304,11 @@ function renderFoot(): void {
       if (summary.liveTasks === 0 && open && sinceEnd !== null) footTimer = setTimeout(renderFoot, POLL_GRACE_MS - sinceEnd + 100)
     }
   }
+  // Why: the counts are the whole Run's; with rounds left out for a project, the footer says so.
+  if (summary?.apartRounds && parts.length) {
+    parts[0] = text.footWhole(parts[0])
+    parts.push(text.footApart(summary.apartRounds, projectShownName()))
+  }
   footDot.style.background = color
   footText.classList.toggle('err', lastError !== null)
   footText.textContent = lastError !== null ? text.readFailed(errorText(lang, lastError)) : parts.join(' · ')
@@ -1295,9 +1316,15 @@ function renderFoot(): void {
   footRight.textContent = footRightText((summary?.liveDispatches ?? 0) > 0)
 }
 
+/** The dispatches of the shown Run that are in another project than the one shown. */
+function apartDispatches(shown: RunSnapshot): string[] {
+  return dispatchesApart(places[shown.run.id], activeProject(), shown.dispatches.map((dispatch) => dispatch.id))
+}
+
 function render(): void {
   syncLang()
-  const build = (): Graph | null => (snapshot ? buildGraph(withAgentHints(snapshot, hints), steps, view, Date.now(), lang) : null)
+  const build = (): Graph | null =>
+    snapshot ? buildGraph(withAgentHints(snapshot, hints), steps, { ...view, apart: apartDispatches(snapshot) }, Date.now(), lang) : null
   graph = build()
   if (graph) {
     let hydrated = false
