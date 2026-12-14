@@ -5,6 +5,7 @@ import {
   hostKey,
   isRowSettled,
   lastSegment,
+  needsPlace,
   pathKey,
   pickRun,
   placeRun,
@@ -185,4 +186,12 @@ test('in a project, the graph leaves out dispatches in other projects or in none
   assert.deepEqual(dispatchesApart(placed, null, ['d1', 'd2']), [])
   assert.deepEqual(dispatchesApart(undefined, 'proj-a', ['d1']), [])
   assert.deepEqual(dispatchesApart({ ...placed, byDispatch: undefined }, 'proj-a', ['d1', 'd2']), [])
+})
+
+test('a Run is placed again when its place was kept before places named the project of each dispatch', () => {
+  const placed: RunPlace = { keys: ['proj-a'], empty: false, unknown: false, settled: true, dispatches: 1, byDispatch: { d1: 'proj-a' } }
+  assert.equal(needsPlace(placed), false)
+  assert.equal(needsPlace({ ...placed, keys: [], empty: true, dispatches: 0, byDispatch: {} }), false)
+  assert.equal(needsPlace({ ...placed, byDispatch: undefined }), true)
+  assert.equal(needsPlace(undefined), true)
 })

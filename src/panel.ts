@@ -25,7 +25,7 @@ import {
   type AgentHints
 } from './lib/live'
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
-import { ALL_PROJECTS, CURRENT_PROJECT, dispatchesApart, hostKey, pickRun, runsInProject, shownProject, workspaceLabel, type RunPlace, type WorkspaceLabel } from './lib/projects'
+import { ALL_PROJECTS, CURRENT_PROJECT, dispatchesApart, hostKey, needsPlace, pickRun, runsInProject, shownProject, workspaceLabel, type RunPlace, type WorkspaceLabel } from './lib/projects'
 import type { ProjectsAnswer } from './protocol'
 import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
@@ -351,7 +351,7 @@ async function loadRuns(quiet = false): Promise<boolean> {
 /** Runs not placed in a project yet. A legacy Run has no workers to place. */
 function unplacedRuns(): string[] {
   const now = Date.now()
-  return runs.filter((run) => !run.legacy && !places[run.id] && now - (placeFailedAt[run.id] ?? 0) > PLACE_RETRY_MS).map((run) => run.id)
+  return runs.filter((run) => !run.legacy && needsPlace(places[run.id]) && now - (placeFailedAt[run.id] ?? 0) > PLACE_RETRY_MS).map((run) => run.id)
 }
 
 /** Asks which projects these Runs' workers ran in. Only once Orca allows the workspace reads. */
@@ -379,7 +379,7 @@ async function loadPlaces(runIds: string[], quiet: boolean): Promise<void> {
  */
 async function placeRead(fresh: RunSnapshot): Promise<void> {
   const runId = fresh.run.id
-  if (fresh.run.legacy || places[runId]?.dispatches === fresh.dispatches.length) return
+  if (fresh.run.legacy || (!needsPlace(places[runId]) && places[runId]?.dispatches === fresh.dispatches.length)) return
   if (Date.now() - (placeFailedAt[runId] ?? 0) < 60_000) return
   await loadPlaces([runId], true)
   // Why: a new dispatch may be in another project, so the graph is drawn again either way.

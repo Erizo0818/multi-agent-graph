@@ -194,6 +194,14 @@ export function runsInProject<T extends RunLike>(runs: T[], places: Readonly<Rec
 }
 
 /**
+ * Whether a Run is to be placed: it was not, or its place was kept before places named the
+ * project of each dispatch.
+ */
+export function needsPlace(place: RunPlace | undefined): boolean {
+  return !place || !place.byDispatch
+}
+
+/**
  * The dispatches of a Run that the graph leaves out for a project: those in another project or
  * in none. A dispatch not placed yet is kept, as a Run not placed yet is.
  */
