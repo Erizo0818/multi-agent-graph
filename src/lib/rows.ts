@@ -1,6 +1,7 @@
 // Turns a Run snapshot into the lanes and rows of the graph.
 // Lane 0 is the coordinator; every task that was dispatched gets one lane. Rows are ordered by
 // time, never scaled by duration.
+import { describeError } from './errors'
 import {
   dispatchStatus,
   isDispatchSettled,
@@ -88,6 +89,7 @@ export type Graph = {
   summary: { tasks: number; rounds: number; liveDispatches: number; liveTasks: number; startedAt: number | null; endedAt: number | null }
 }
 
+/** `error` is the message as the worker sent it; it is put into words when the row is built. */
 export type StepsState = StepsResult | { error: string } | undefined
 
 const MERGE_ORDER: Record<RowKind, number> = { start: -1, dispatch: 0, round: 1, gap: 1, step: 1, merge: 2, wait: 3 }
@@ -300,7 +302,7 @@ export function buildGraph(
       continue
     }
     if ('error' in state) {
-      gap(`读取步骤失败：${state.error}`)
+      gap(`读取步骤失败：${describeError(state.error)}`)
       continue
     }
     if (state.source === 'terminal') {

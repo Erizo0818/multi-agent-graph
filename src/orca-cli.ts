@@ -2,6 +2,7 @@
 // Each call starts one CLI process (about 0.2 s and 110 MB), so calls are limited to a few
 // at a time and identical calls that are still in flight share one process.
 import { execFile } from 'node:child_process'
+import { errorMessage } from './lib/errors'
 
 const FALLBACK_PATHS = [
   '/opt/homebrew/bin/orca',
@@ -75,7 +76,7 @@ async function execResolved(args: string[]): Promise<ExecResult> {
     resolvedBinary = candidate
     return result
   }
-  throw cliError('unavailable', '找不到 orca 命令行（PATH 和常见安装位置都没有）')
+  throw cliError('unavailable', errorMessage('cli_missing'))
 }
 
 async function limited<T>(run: () => Promise<T>): Promise<T> {
@@ -98,7 +99,7 @@ export async function orcaVersion(): Promise<string> {
 /** Runs `orca orchestration <command> … --environment local --json` and returns `result`. */
 export function orchestration<T>(command: string, args: string[] = []): Promise<T> {
   if (!READ_ONLY.has(command)) {
-    return Promise.reject(cliError('not_permitted', `不允许的命令：${command}`))
+    return Promise.reject(cliError('not_permitted', errorMessage('not_allowed', command)))
   }
   const fullArgs = ['orchestration', command, ...args, '--environment', 'local', '--json']
   const key = fullArgs.join('\u0000')
@@ -112,11 +113,12 @@ export function orchestration<T>(command: string, args: string[] = []): Promise<
     try {
       parsed = JSON.parse(stdout)
     } catch {
-      throw cliError('action_failed', `orca ${command} 失败：${failure || stderr.trim() || '输出不是 JSON'}`)
+      const detail = failure || stderr.trim()
+      throw cliError('action_failed', detail ? errorMessage('cli_failed', command, detail) : errorMessage('cli_no_json', command))
     }
     if (!parsed.ok) {
       const code = parsed.error?.code ?? 'action_failed'
-      throw cliError(code, `orca ${command}：${parsed.error?.message ?? code}`)
+      throw cliError(code, errorMessage('cli_error', command, parsed.error?.message ?? code))
     }
     return parsed.result as T
   }).finally(() => inFlight.delete(key))

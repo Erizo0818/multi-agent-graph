@@ -4,6 +4,7 @@
 // A running Run is followed through `agent.status.changed` events: each burst of events triggers
 // one read. Only the steps of an expanded, running worker are read on a timer. When events cannot
 // be had, or `view.live` says so, the panel polls instead.
+import { describeError } from './lib/errors'
 import { layoutRows, type RowLayout } from './lib/layout'
 import {
   FOLLOW_UP_MAX,
@@ -101,6 +102,7 @@ let runsLoadedAt = 0
 let snapshot: RunSnapshot | null = null
 let steps: Record<string, StepsState> = {}
 let graph: Graph | null = null
+/** The last failure, as the worker sent it. */
 let errorText: string | null = null
 let fails = 0
 let busy = 0
@@ -638,7 +640,7 @@ function renderGraph(): void {
         ? '还没有编排 Run。开始一次编排后，这里会画出它的过程。'
         : '正在读取 Run 列表…'
       : errorText
-        ? `读取失败：${errorText}`
+        ? `读取失败：${describeError(errorText)}`
         : '正在读取这个 Run…'
     graphRoot.replaceChildren(el('div', 'empty', text))
     return
@@ -799,7 +801,7 @@ function renderFoot(): void {
   }
   footDot.style.background = color
   footText.classList.toggle('err', errorText !== null)
-  footText.textContent = errorText !== null ? `读取失败：${errorText}` : text
+  footText.textContent = errorText !== null ? `读取失败：${describeError(errorText)}` : text
   footText.title = footText.textContent
   footRight.textContent = footRightText((summary?.liveDispatches ?? 0) > 0)
 }
