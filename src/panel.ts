@@ -24,7 +24,7 @@ import {
   withAgentHints,
   type AgentHints
 } from './lib/live'
-import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, stepsAreCurrent, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
+import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
 import { ALL_PROJECTS, CURRENT_PROJECT, dispatchesApart, hostKey, needsPlace, pickRun, runsInProject, shownProject, workspaceLabel, type RunPlace, type WorkspaceLabel } from './lib/projects'
 import type { ProjectsAnswer } from './protocol'
 import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
@@ -1362,7 +1362,7 @@ function render(): void {
     for (const dispatchId of graph.wantedSteps) {
       if (steps[dispatchId] !== undefined) continue
       const cached = cacheRead<StepsResult>(`steps:${dispatchId}`)
-      if (!cached?.final || !stepsAreCurrent(cached)) continue
+      if (!cached?.final) continue
       steps[dispatchId] = cached
       hydrated = true
     }

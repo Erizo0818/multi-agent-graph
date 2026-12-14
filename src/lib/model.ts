@@ -76,11 +76,6 @@ export type StepsResult = {
   fetchedAt: number
 }
 
-/** Steps kept before steps named their subagents lack the field, so they are read again once. */
-export function stepsAreCurrent(result: StepsResult): boolean {
-  return result.source !== 'transcript' || result.steps.every((step) => 'agents' in step)
-}
-
 export type NodeStatus = 'running' | 'done' | 'failed' | 'blocked' | 'waiting' | 'cancelled' | 'idle'
 
 const LIVE_TASK = new Set(['pending', 'ready', 'dispatched', 'blocked'])
