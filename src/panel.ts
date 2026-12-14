@@ -24,7 +24,7 @@ import {
   type AgentHints
 } from './lib/live'
 import { isDispatchSettled, POLL_GRACE_MS, pollDelay, runLiveness, type RunInfo, type RunSnapshot, type StepsResult } from './lib/model'
-import { buildGraph, COORDINATOR, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
+import { buildGraph, COORDINATOR, rowTitle, type Graph, type GraphRow, type Lane, type StepsState } from './lib/rows'
 import { formatClock, formatDayTime, formatDuration } from './lib/time'
 import { normalizeView, toggled, VIEW_KEY, type Direction, type LiveMode, type ViewState } from './lib/view'
 
@@ -653,11 +653,12 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
     main.appendChild(tag)
   }
   if (row.kind === 'round') main.appendChild(el('span', row.expanded ? 'fold open' : 'fold'))
-  const label = el('span', `tx${row.mono ? ' mono' : ''}`, row.label)
-  label.title = row.detail?.note && row.kind === 'round' ? `${row.label}\n${row.detail.note}` : row.label
-  main.appendChild(label)
-  if (row.meta) main.appendChild(el('span', 'meta', row.meta))
-  if (row.kind !== 'wait' && row.kind !== 'gap') main.appendChild(el('span', 'tm', formatClock(row.ts)))
+  main.appendChild(el('span', `tx${row.mono ? ' mono' : ''}`, row.label))
+  // Why: the short text is for a narrow row; the stylesheet shows one of the two.
+  if (row.meta) main.appendChild(el('span', 'meta')).append(el('span', 'long'), el('span', 'brief'))
+  const clock = clockOf(row)
+  if (clock) main.appendChild(el('span', 'tm', clock))
+  writeRunningTexts(main, row)
   body.appendChild(main)
   const detail = drawDetail(row)
   if (detail) body.appendChild(detail)
@@ -676,6 +677,24 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
     node.setAttribute('aria-expanded', String(Boolean(row.kind === 'round' ? row.expanded : row.open)))
   }
   return node
+}
+
+function clockOf(row: GraphRow): string {
+  return row.kind === 'wait' || row.kind === 'gap' ? '' : formatClock(row.ts)
+}
+
+/** Writes the texts of a row that change while it runs: its duration and its title's tooltip. */
+function writeRunningTexts(main: Element, row: GraphRow): void {
+  const label = main.querySelector<HTMLElement>(':scope > .tx')
+  const title = rowTitle(row, clockOf(row))
+  if (label && label.title !== title) label.title = title
+  const meta = main.querySelector<HTMLElement>(':scope > .meta')
+  if (!meta || !row.meta) return
+  const [long, brief] = [...meta.children]
+  const short = row.metaShort ?? row.meta
+  if (long.textContent !== row.meta) long.textContent = row.meta
+  if (brief.textContent !== short) brief.textContent = short
+  if (meta.title !== row.meta) meta.title = row.meta
 }
 
 function topInView(node: HTMLElement): number {
@@ -781,12 +800,11 @@ function renderGraph(): void {
   const lanes = graph.lanes.filter((lane) => !lane.hidden)
   // Why: the running time in `meta` changes every few seconds. It is left out of the key and
   // written in place, so the rows keep keyboard focus and a click that is under way.
-  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true } : row)), lanes, graph.runningLanes, view.dir])
+  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true, metaShort: undefined } : row)), lanes, graph.runningLanes, view.dir])
   if (key === drawnKey) {
     for (const row of graph.rows) {
-      if (!row.meta) continue
-      const meta = rowNodes.get(row.key)?.querySelector(':scope > .body > .main > .meta')
-      if (meta && meta.textContent !== row.meta) meta.textContent = row.meta
+      const main = row.meta ? rowNodes.get(row.key)?.querySelector(':scope > .body > .main') : null
+      if (main) writeRunningTexts(main, row)
     }
     return
   }

@@ -266,6 +266,7 @@
         min-width: 0;
         padding-right: 6px;
       }
+      /* Its text width, the panel width less the graph, decides what a narrow row leaves out. */
       .main {
         height: 26px;
         padding: 0 6px 0 4px;
@@ -273,6 +274,8 @@
         align-items: center;
         gap: 6px;
         border-radius: 5px;
+        container-type: inline-size;
+        overflow: hidden;
       }
       .tag {
         flex: none;
@@ -329,6 +332,36 @@
       }
       .tm {
         font-family: var(--mono);
+      }
+      .meta .brief {
+        display: none;
+      }
+      /*
+       * A narrow row keeps at least 84px for its title: six Chinese characters and the ellipsis.
+       * Each step below holds that for the widest texts. What a row leaves out is in the
+       * tooltip of its title.
+       */
+      @container (width < 275px) {
+        /* A row with a duration or a call count drops its clock. A round has its dispatch's time. */
+        .meta + .tm {
+          display: none;
+        }
+      }
+      @container (width < 218px) {
+        /* A round shows its duration without the status word, which its node shows. */
+        .meta .long {
+          display: none;
+        }
+        .meta .brief {
+          display: inline;
+        }
+      }
+      @container (width < 168px) {
+        /* Tag, arrow and title only. */
+        .meta,
+        .tm {
+          display: none;
+        }
       }
       .det {
         margin: 1px 0 7px 4px;
