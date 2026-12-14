@@ -133,6 +133,7 @@ let footTimer: ReturnType<typeof setTimeout> | undefined
 let logTimer: ReturnType<typeof setTimeout> | undefined
 let logLines: string[] = []
 let drawnKey = ''
+let menuKey = ''
 const pendingSteps = new Set<string>()
 let queue: Promise<void> = Promise.resolve()
 
@@ -643,8 +644,17 @@ function renderGraph(): void {
     return
   }
   const lanes = graph.lanes.filter((lane) => !lane.hidden)
-  const key = JSON.stringify([graph.rows, lanes, graph.runningLanes])
-  if (key === drawnKey) return
+  // Why: the running time in `meta` changes every few seconds. It is left out of the key and
+  // written in place, so the rows keep keyboard focus and a click that is under way.
+  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true } : row)), lanes, graph.runningLanes])
+  if (key === drawnKey) {
+    graph.rows.forEach((row, index) => {
+      if (!row.meta) return
+      const meta = graphRoot.children[index]?.querySelector(':scope > .body > .main > .meta')
+      if (meta && meta.textContent !== row.meta) meta.textContent = row.meta
+    })
+    return
+  }
   drawnKey = key
   const layouts = layoutRows(graph.rows, lanes, graph.runningLanes)
   const gap = laneGap(lanes.length)
@@ -703,6 +713,14 @@ function renderMenu(): void {
   menu.hidden = view.menu === null
   if (view.menu === null) return
   menu.style.top = view.menu === 'run' ? '34px' : '64px'
+  // Why: a render that changes nothing in the menu leaves its buttons alone, for the same reason.
+  const key = JSON.stringify(
+    view.menu === 'run'
+      ? ['run', currentRunId(), runsLoaded, runs]
+      : ['workers', view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
+  )
+  if (key === menuKey) return
+  menuKey = key
   const items: HTMLElement[] = []
   if (view.menu === 'run') {
     const selected = currentRunId()
