@@ -122,6 +122,54 @@ test('labels: single read, mixed tools, several commands, report, saved output',
   assert.deepEqual(steps[4].tools, [{ name: 'read_file', arg: '', failed: false, saved: true }])
 })
 
+test('a command inside a shell wrapper is shown without the wrapper', () => {
+  const shell = (command: string, state?: string): TranscriptMessage => call('shell', { command, cwd: ROOT }, state)
+  const steps = splitSteps(
+    [
+      user('ctx_1'),
+      shell("/bin/zsh -lc 'sleep 20'"),
+      shell("/bin/zsh -lc 'sleep 20'", 'failed'),
+      user('ctx_1', 'mail-notice'),
+      shell(`/bin/zsh -lc 'wc -l ${ROOT}/README.md'`),
+      user('ctx_1', 'mail-notice'),
+      shell('/bin/zsh -lc \'orca orchestration ask --question "digits or words"\''),
+      user('ctx_1', 'mail-notice'),
+      shell('/bin/zsh -lc \'orca orchestration send --type worker_done --subject "D done" --body "67 lines"\''),
+      user('ctx_1', 'mail-notice'),
+      // Orca cut this one before the closing quote and before its `send`.
+      shell("/bin/zsh -lc 'body=\"$(cat notes.txt)\"; printf done\n… (truncated)"),
+      user('ctx_1', 'mail-notice'),
+      shell('bash -lc "echo \\"it\'s $HOME\\" \\$USER"'),
+      user('ctx_1', 'mail-notice'),
+      shell("sh -c 'echo '\\''quoted'\\'''"),
+      user('ctx_1', 'mail-notice'),
+      // Not one quoted command: left as it is.
+      shell("zsh -lc 'echo one' two"),
+      user('ctx_1', 'mail-notice'),
+      shell('zsh scripts/build.zsh -c release')
+    ],
+    { root: ROOT }
+  )
+  assert.deepEqual(
+    steps.filter((step) => step.kind === 'step').map((step) => step.label),
+    [
+      { key: 'commands', first: 'sleep 20', count: 2 },
+      { key: 'raw', text: 'wc -l README.md' },
+      { key: 'ask' },
+      { key: 'report' },
+      { key: 'report' },
+      { key: 'raw', text: 'echo "it\'s $HOME" $USER' },
+      { key: 'raw', text: "echo 'quoted'" },
+      { key: 'raw', text: "zsh -lc 'echo one' two" },
+      { key: 'raw', text: 'zsh scripts/build.zsh -c release' }
+    ]
+  )
+  assert.deepEqual(steps[1].tools, [
+    { name: 'shell', arg: 'sleep 20', failed: false },
+    { name: 'shell', arg: 'sleep 20', failed: true }
+  ])
+})
+
 test('only the first tool calls are kept, the count is exact, failures are marked', () => {
   const messages = [reasoning('many')]
   for (let index = 0; index < 9; index += 1) messages.push(call('execute', { command: `echo ${index}` }, index === 2 ? 'failed' : 'completed'))

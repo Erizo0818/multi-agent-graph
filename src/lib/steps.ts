@@ -57,6 +57,11 @@ const PATH_KEYS = ['file_path', 'path', 'filePath', 'AbsolutePath']
 const OTHER_KEYS = ['pattern', 'query', 'url', 'prompt', 'description']
 const SAVED_OUTPUT = /(?:\/\.system_generated\/steps\/\d+\/output\.txt|\/agy-sessions\/.*\/output\.txt)$/
 
+/** A command that first puts quoted text or a command's output into a variable, the way workers write a report. */
+const BODY_FIRST = /(?:^|[;&|])\s*[A-Za-z_]\w*=(?:["']|\$\()/
+/** How Orca ends a command it has cut short. */
+const CUT_SHORT = /…\s*\(truncated\)$/
+
 type ToolKind = 'exec' | 'read' | 'other'
 type RawTool = { name: string; kind: ToolKind; full: string; failed: boolean; saved?: true }
 type RawStep = { ts: number; end: number; kind: 'task' | 'step'; first: boolean; think: string; text: string; tools: RawTool[] }
@@ -85,6 +90,21 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path
 }
 
+/** `/bin/zsh -lc '<command>'`: the shell that Codex puts around each command. */
+const SHELL_WRAPPER = /^(?:\S*\/)?(?:zsh|bash|sh)\s+-[a-z]*c\s+(['"])/
+
+/** The command inside a shell wrapper. Orca may have cut the end off, closing quote included. */
+function unwrapShell(command: string): string {
+  const match = SHELL_WRAPPER.exec(command)
+  if (!match) return command
+  const quote = match[1]
+  const rest = command.slice(match[0].length)
+  const whole = rest.endsWith(quote)
+  if (!whole && !CUT_SHORT.test(rest)) return command
+  const inner = whole ? rest.slice(0, -1) : rest
+  return quote === "'" ? inner.split(`'\\''`).join("'").split(`'"'"'`).join("'") : inner.replace(/\\(["$`\\])/g, '$1')
+}
+
 function rawTool(block: TranscriptBlock, root: string | null): RawTool {
   const name = block.name ?? 'tool'
   const failed = block.state === 'failed'
@@ -93,7 +113,7 @@ function rawTool(block: TranscriptBlock, root: string | null): RawTool {
   if (!input || typeof input !== 'object') return { name, kind: 'other', full: '', failed }
   const record = input as Record<string, unknown>
   const command = stringField(record, COMMAND_KEYS)
-  if (command !== null) return { name, kind: 'exec', full: clean(command, root), failed }
+  if (command !== null) return { name, kind: 'exec', full: unwrapShell(clean(command, root)), failed }
   const path = stringField(record, PATH_KEYS)
   if (path !== null) {
     if (SAVED_OUTPUT.test(path)) return { name, kind: 'read', full: '', failed, saved: true }
@@ -111,11 +131,6 @@ function firstSentence(text: string): string {
   if (!trimmed) return ''
   return clip(trimmed.split(/(?<=[.!?。！？])\s/)[0].replace(/\s+/g, ' '), 150)
 }
-
-/** A command that first puts quoted text or a command's output into a variable, the way workers write a report. */
-const BODY_FIRST = /(?:^|[;&|])\s*[A-Za-z_]\w*=(?:["']|\$\()/
-/** How Orca ends a command it has cut short. */
-const CUT_SHORT = /…\s*\(truncated\)$/
 
 function isReport(tools: RawTool[]): boolean {
   const commands = tools.filter((tool) => tool.kind === 'exec')
