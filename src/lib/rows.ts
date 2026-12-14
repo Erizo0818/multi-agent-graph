@@ -13,6 +13,7 @@ import {
   type TaskInfo
 } from './model'
 import type { WorkspaceRef } from './projects'
+import type { Subagent } from './steps'
 import { formatDuration } from './time'
 
 export const COORDINATOR = 'coordinator'
@@ -44,7 +45,8 @@ export type Lane = {
   workspace: WorkspaceRef | null
 }
 
-export type RowKind = 'start' | 'dispatch' | 'merge' | 'wait' | 'round' | 'step' | 'gap'
+/** `agents`: the subagents that a step started, as one row; `agent`: one of them. */
+export type RowKind = 'start' | 'dispatch' | 'merge' | 'wait' | 'round' | 'step' | 'gap' | 'agents' | 'agent'
 
 export type DetailLine = { name: string; arg: string; failed?: boolean }
 
@@ -65,7 +67,7 @@ export type GraphRow = {
   dispatchId?: string
   /** The agent of a round, for its icon. */
   agent?: string
-  /** A round row that is expanded to its steps. */
+  /** A round row that is expanded to its steps, or a row of subagents expanded to one row each. */
   expanded?: boolean
   /** The detail block under the row is shown. */
   open?: boolean
@@ -85,10 +87,32 @@ export type ViewOptions = {
   apart?: string[]
 }
 
+/**
+ * The thin line of a subagent, or of a step's subagents while they are one row. It leaves its
+ * worker's line at the step that started it, carries the node of its own row, and comes back to
+ * the worker's line at the step where its result came back.
+ */
+export type Thread = {
+  lane: string
+  /** Its place beside the worker's line, 0 the nearest, of `slots` places that the round uses. */
+  slot: number
+  slots: number
+  /** The key of the step row that it leaves from. */
+  from: string
+  /** The key of the row whose node is on it. */
+  node: string
+  /** The key of the row where it ends. */
+  to: string
+  /** It comes back to the worker's line at `to`; else it stops there: it still runs, or its result is not known. */
+  back: boolean
+  active: boolean
+}
+
 export type Graph = {
   /** Every lane, hidden ones included, coordinator first; not the lanes whose rounds are all apart. */
   lanes: Lane[]
   rows: GraphRow[]
+  threads: Thread[]
   /** Lanes whose latest round is still unsettled. */
   runningLanes: string[]
   /** Dispatches that are expanded, so their steps are needed. */
@@ -109,7 +133,7 @@ export type Graph = {
 /** `error` is the message as the worker sent it; it is put into words when the row is built. */
 export type StepsState = StepsResult | { error: string } | undefined
 
-const MERGE_ORDER: Record<RowKind, number> = { start: -1, dispatch: 0, round: 1, gap: 1, step: 1, merge: 2, wait: 3 }
+const MERGE_ORDER: Record<RowKind, number> = { start: -1, dispatch: 0, round: 1, gap: 1, step: 1, agents: 1, agent: 1, merge: 2, wait: 3 }
 
 export function shortName(name: string): string {
   const head = name.split(/[：:]/)[0].trim() || name.trim()
@@ -161,6 +185,89 @@ function roundMeta(dispatch: DispatchInfo, status: NodeStatus, now: number, lang
   // Why: a finished round is the normal case, so it shows the duration without a status word.
   const meta = settled && status === 'done' ? duration : [shown, duration].filter(Boolean).join(' ')
   return { meta, metaShort: duration || meta }
+}
+
+const AGENT_STATUS: Record<Subagent['state'], NodeStatus> = { running: 'running', done: 'done', failed: 'failed', stopped: 'cancelled', lost: 'idle' }
+/** A subagent that came back, in any way, so its line comes back too. */
+const RETURNED = new Set<Subagent['state']>(['done', 'failed', 'stopped'])
+
+type Summary = { status: NodeStatus; meta: string; metaShort: string }
+
+/** A finished subagent shows its duration; any other shows its status first, as a round does. */
+function summaryOf(status: NodeStatus, duration: string, lang: Lang): Summary {
+  const text = TEXT[lang]
+  if (status === 'idle') return { status, meta: text.subagentLost, metaShort: text.subagentUnknown }
+  const meta = status === 'done' ? duration : [text.status[status], duration].filter(Boolean).join(' ')
+  return { status, meta, metaShort: duration || meta }
+}
+
+function agentSummary(agent: Subagent, now: number, lang: Lang): Summary {
+  const status = AGENT_STATUS[agent.state]
+  const end = agent.end ?? (agent.state === 'running' ? now : null)
+  return summaryOf(status, end === null ? '' : formatDuration(Math.max(0, end - agent.ts), lang), lang)
+}
+
+/** The subagents of a step as one row: from the first start to the last result, or to now while one runs. */
+function agentsSummary(agents: Subagent[], now: number, lang: Lang): Summary & { end: number | null; known: boolean } {
+  const states = new Set(agents.map((agent) => agent.state))
+  const status: NodeStatus = states.has('running')
+    ? 'running'
+    : states.has('failed')
+      ? 'failed'
+      : states.has('stopped')
+        ? 'cancelled'
+        : states.has('lost')
+          ? 'idle'
+          : 'done'
+  const ends = agents.map((agent) => agent.end).filter((end): end is number => end !== null)
+  const known = agents.every((agent) => RETURNED.has(agent.state))
+  const last = status === 'running' ? now : ends.length ? Math.max(...ends) : null
+  const first = Math.min(...agents.map((agent) => agent.ts))
+  const duration = last === null ? '' : formatDuration(Math.max(0, last - first), lang)
+  return { ...summaryOf(status, duration, lang), end: known && ends.length ? Math.max(...ends) : null, known }
+}
+
+/** The type of a subagent and whether it runs in the background, in brackets after its description. */
+function agentKind(agent: Subagent, lang: Lang): string {
+  const text = TEXT[lang]
+  const parts = [agent.type ?? '', agent.background ? text.background : ''].filter(Boolean)
+  return parts.length ? text.paren(parts.join(' · ')) : ''
+}
+
+type Line = Omit<Thread, 'slot' | 'slots' | 'to' | 'back'> & { spawn: number; end: number | null; known: boolean }
+
+/**
+ * Where the lines of a round's subagents end, and their places beside the worker's line. A line
+ * comes back at the step during which its result came back, and at the earliest at the step after
+ * the one that started it. A line that still runs goes on to the round's last row; one whose result
+ * is not known stops at its own row.
+ */
+export function placeThreads(lines: Line[], steps: { ts: number }[], stepKeys: string[], lastKey: string): Thread[] {
+  const ends = lines.map((line) => {
+    if (line.active) return { to: lastKey, back: false, stop: Infinity }
+    if (!line.known || line.end === null) return { to: line.node, back: false, stop: line.spawn + 0.5 }
+    let at = line.spawn
+    steps.forEach((step, index) => {
+      if (step.ts <= line.end!) at = Math.max(at, index)
+    })
+    if (at === line.spawn) at += 1
+    if (at >= steps.length) return { to: line.node, back: false, stop: line.spawn + 0.5 }
+    return { to: stepKeys[at], back: true, stop: at }
+  })
+  // Why: a place is free again only after the row where its line ends, so two lines never share one.
+  const slots: number[] = []
+  const taken: { slot: number; stop: number }[] = []
+  lines.forEach((line, index) => {
+    let slot = 0
+    while (taken.some((other) => other.slot === slot && other.stop >= line.spawn)) slot += 1
+    slots.push(slot)
+    taken.push({ slot, stop: ends[index].stop })
+  })
+  const count = slots.length ? Math.max(...slots) + 1 : 0
+  return lines.map(({ spawn: _spawn, end: _end, known: _known, ...line }, index) => {
+    const { to, back } = ends[index]
+    return { ...line, to, back, slot: slots[index], slots: count }
+  })
 }
 
 /** The agent, model and effort of a dispatch as one short text, for example "codex · gpt-5 · high". */
@@ -233,6 +340,7 @@ export function buildGraph(
   const expanded = new Set(view.expanded)
   const isOpen = (key: string): boolean => view.detail || open.has(key)
   const rows: (GraphRow & { seq: number })[] = []
+  const threads: Thread[] = []
   let seq = 0
   const push = (row: GraphRow): void => {
     rows.push({ ...row, seq: seq++ })
@@ -332,12 +440,16 @@ export function buildGraph(
     if (state.truncated) gap(text.stepsTruncated)
     // Why: a step after the report would cross the merge curve, so it is left out.
     const shown = state.steps.filter((step) => end === null || step.ts < end)
+    const stepKeys = shown.map((step) => `s:${dispatch.id}@${step.ts}`)
+    const lines: Line[] = []
+    let lastKey = ''
     shown.forEach((step, index) => {
-      const key = `s:${dispatch.id}@${step.ts}`
+      const key = stepKeys[index]
       const last = index === shown.length - 1
+      const ts = Math.max(step.ts, start + 2)
       push({
         key,
-        ts: Math.max(step.ts, start + 2),
+        ts,
         lane,
         kind: 'step',
         status: !settled && last ? status : 'done',
@@ -353,7 +465,40 @@ export function buildGraph(
           more: Math.max(0, step.toolCount - step.tools.length)
         }
       })
+      lastKey = key
+      const agents = step.agents ?? []
+      if (!agents.length) return
+      // Why: the rows of a step's subagents follow the step; they share its time and keep their order.
+      const groupKey = `sg:${agents[0].id}`
+      const open = view.detail || expanded.has(groupKey)
+      const group = agentsSummary(agents, now, lang)
+      push({ key: groupKey, ts, lane, kind: 'agents', status: group.status, label: text.subagents(agents.length), meta: group.meta, metaShort: group.metaShort, dispatchId: dispatch.id, expanded: open })
+      lastKey = groupKey
+      if (!open) {
+        lines.push({ lane, from: key, node: groupKey, active: group.status === 'running', spawn: index, end: group.end, known: group.known })
+        return
+      }
+      for (const agent of agents) {
+        const agentKey = `sa:${agent.id}`
+        const one = agentSummary(agent, now, lang)
+        push({
+          key: agentKey,
+          ts,
+          lane,
+          kind: 'agent',
+          status: one.status,
+          label: `${agent.description || text.subagent}${agentKind(agent, lang)}`,
+          meta: one.meta,
+          metaShort: one.metaShort,
+          dispatchId: dispatch.id,
+          open: isOpen(agentKey),
+          detail: { note: agent.report || (agent.state === 'lost' ? text.subagentLost : undefined) }
+        })
+        lastKey = agentKey
+        lines.push({ lane, from: key, node: agentKey, active: agent.state === 'running', spawn: index, end: agent.end, known: RETURNED.has(agent.state) })
+      }
     })
+    threads.push(...placeThreads(lines, shown, stepKeys, lastKey))
   }
 
   for (const [key, group] of groups) {
@@ -419,6 +564,7 @@ export function buildGraph(
   return {
     lanes: [coordinator, ...workerLanes.filter((lane) => !outside.has(lane.id))],
     rows: rows.map(({ seq: _seq, ...row }) => row),
+    threads,
     runningLanes,
     wantedSteps,
     summary: {

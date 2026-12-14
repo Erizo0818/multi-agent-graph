@@ -7,7 +7,7 @@
 import { agentIcon } from './lib/agent-icons'
 import { atNewestEnd, drawnAs, drawOrder, newestScrollTop } from './lib/direction'
 import { errorText, resolveLang, TEXT, type Lang } from './lib/i18n'
-import { layoutRows, type RowLayout } from './lib/layout'
+import { layoutRows, slotOffset, type RowLayout } from './lib/layout'
 import {
   FOLLOW_UP_MAX,
   FOLLOW_UP_MS,
@@ -806,11 +806,37 @@ function drawCell(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, 
       canvas.appendChild(svg('path', { d: `M${at} ${MID - CURVE}Q${at} ${MID} ${at - CURVE} ${MID}H${origin}`, stroke: color }))
     }
   }
-  const cx = x(layout.nodeColumn)
+  for (const piece of layout.threads) {
+    const from = x(piece.column)
+    const at = from + slotOffset(piece.slot, piece.slots, gap)
+    const color = lanes[piece.column]?.color ?? 'currentColor'
+    const bend = Math.min(CURVE / 2, at - from)
+    const thin = (y1: number, y2: number | string): void => {
+      canvas.appendChild(svg('line', { x1: at, y1, x2: at, y2, stroke: color, class: 'th' }))
+      if (piece.active) canvas.appendChild(svg('line', { x1: at, y1, x2: at, y2, class: 'flow th' }))
+    }
+    const shape = drawnAs(piece.type, view.dir)
+    if (shape === 'through') thin(0, '100%')
+    else if (shape === 'start') thin(MID, '100%')
+    else if (shape === 'end') thin(0, MID)
+    else if (shape === 'fork') {
+      canvas.appendChild(svg('path', { d: `M${from} ${MID}H${at - bend}Q${at} ${MID} ${at} ${MID + bend}`, stroke: color, class: 'th' }))
+      thin(MID + bend, '100%')
+    } else {
+      thin(0, MID - bend)
+      canvas.appendChild(svg('path', { d: `M${at} ${MID - bend}Q${at} ${MID} ${at - bend} ${MID}H${from}`, stroke: color, class: 'th' }))
+    }
+  }
+  // Why: an expanded row of subagents only heads their rows; a node of theirs on the worker's line would read as the worker's.
+  if (row.kind === 'agents' && row.expanded) {
+    cell.appendChild(canvas)
+    return cell
+  }
+  const cx = x(layout.nodeColumn) + (layout.nodeSlot ? slotOffset(layout.nodeSlot.slot, layout.nodeSlot.slots, gap) : 0)
   if (row.status === 'running' || row.status === 'blocked') {
     canvas.appendChild(svg('circle', { cx, cy: MID, r: 4, class: `pulse s-${row.status}` }))
   }
-  const small = row.kind === 'step' || row.kind === 'gap'
+  const small = row.kind === 'step' || row.kind === 'gap' || row.kind === 'agents' || row.kind === 'agent'
   const node = svg('circle', { cx, cy: MID, r: small ? 3.5 : 5, class: `node s-${row.status}` })
   const title = svg('title', {})
   title.textContent = text.status[row.status]
@@ -851,7 +877,7 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
   }
   const icon = row.kind === 'round' ? drawAgentIcon(row.agent) : null
   if (icon) main.appendChild(icon)
-  if (row.kind === 'round') main.appendChild(el('span', row.expanded ? 'fold open' : 'fold'))
+  if (row.kind === 'round' || row.kind === 'agents') main.appendChild(el('span', row.expanded ? 'fold open' : 'fold'))
   main.appendChild(el('span', `tx${row.mono ? ' mono' : ''}`, row.label))
   // Why: the short text is for a narrow row; the stylesheet shows one of the two.
   if (row.meta) main.appendChild(el('span', 'meta')).append(el('span', 'long'), el('span', 'brief'))
@@ -866,6 +892,8 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
   const hasDetail = Boolean(row.detail && (row.detail.note || row.detail.lines?.length))
   if (row.kind === 'round' && row.dispatchId) {
     node.dataset.expand = row.dispatchId
+  } else if (row.kind === 'agents') {
+    node.dataset.expand = row.key
   } else if (hasDetail && row.kind !== 'gap') {
     node.dataset.open = row.key
   }
@@ -873,7 +901,7 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
     node.classList.add('click')
     node.tabIndex = 0
     node.setAttribute('role', 'button')
-    node.setAttribute('aria-expanded', String(Boolean(row.kind === 'round' ? row.expanded : row.open)))
+    node.setAttribute('aria-expanded', String(Boolean(row.kind === 'round' || row.kind === 'agents' ? row.expanded : row.open)))
   }
   return node
 }
@@ -1013,7 +1041,7 @@ function renderGraph(): void {
   const lanes = graph.lanes.filter((lane) => !lane.hidden)
   // Why: the running time in `meta` changes every few seconds. It is left out of the key and
   // written in place, so the rows keep keyboard focus and a click that is under way.
-  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true, metaShort: undefined } : row)), lanes, graph.runningLanes, view.dir])
+  const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true, metaShort: undefined } : row)), lanes, graph.runningLanes, graph.threads, view.dir])
   if (key === drawnKey) {
     for (const row of graph.rows) {
       const main = row.meta ? rowNodes.get(row.key)?.querySelector(':scope > .body > .main') : null
@@ -1022,9 +1050,11 @@ function renderGraph(): void {
     return
   }
   drawnKey = key
-  const layouts = layoutRows(graph.rows, lanes, graph.runningLanes)
+  const layouts = layoutRows(graph.rows, lanes, graph.runningLanes, graph.threads)
   const gap = laneGap(lanes.length)
-  const width = 18 + (lanes.length - 1) * gap
+  // Why: the thin lines of the last worker run right of its line, where no gap was kept for them.
+  const lastLane = lanes[lanes.length - 1]?.id
+  const width = 18 + (lanes.length - 1) * gap + (graph.threads.some((thread) => thread.lane === lastLane) ? gap : 0)
   // Why: the user's scrolling counts from the moment it happens, not from when its event arrives.
   if (ownScrollTop >= 0 && Math.abs(scroller.scrollTop - ownScrollTop) >= 1) following = atNewest()
   const held = placesToHold()

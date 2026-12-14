@@ -1,9 +1,9 @@
 import { assert, test } from 'orca/testing'
 import { drawnAs, drawOrder } from './direction'
-import { layoutRows } from './layout'
+import { layoutRows, slotOffset } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
-import { buildGraph, COORDINATOR, laneTags, launchText, rowTitle, shortName, type ViewOptions } from './rows'
-import type { Step, StepLabel } from './steps'
+import { buildGraph, COORDINATOR, laneTags, launchText, placeThreads, rowTitle, shortName, type ViewOptions } from './rows'
+import type { Step, StepLabel, Subagent } from './steps'
 
 const T0 = Date.UTC(2026, 11, 13, 20, 43, 39)
 const at = (seconds: number, millis = 0): number => T0 + seconds * 1000 + millis
@@ -534,4 +534,103 @@ test('in one project: a lane that moved keeps only its rounds in this project, a
     ['start done 创建 Run', 'dispatch done 重试 A', 'round running 重试：审查 A', 'wait waiting 等待 A 的报告']
   )
   assert.deepEqual([there.lanes[1].status, there.runningLanes], ['running', ['tA']])
+})
+
+function agent(id: string, ts: number, end: number | null, extra: Partial<Subagent> = {}): Subagent {
+  return { id, ts, end, description: `look at ${id}`, type: 'Explore', background: false, state: end === null ? 'running' : 'done', report: `${id} found it`, ...extra }
+}
+
+/** One worker that starts three subagents in its second step; their results come back during the fourth. */
+function agentRun(agents: Subagent[], running = false): { snapshot: RunSnapshot; steps: Record<string, StepsResult> } {
+  const snapshot = snapshotOf([task('tA', '审查 A')], [dispatch('cA', 'tA', at(10), running ? null : at(400))])
+  const steps = [step(at(20), '读任务'), { ...step(at(30), 'Agent ×3', 3), agents }, step(at(100), 'think'), step(at(200), 'merge the reports')]
+  return { snapshot, steps: { cA: { ...stepsOf('cA', steps), final: !running } } }
+}
+
+const agentRows = (graph: ReturnType<typeof buildGraph>): string[] =>
+  graph.rows.filter((row) => row.lane !== COORDINATOR).map((row) => `${row.key} ${row.kind} ${row.status} ${row.label}${row.meta ? ` · ${row.meta}` : ''}`)
+
+test('subagents: one row under the step that started them, with one thin line to where the results came back', () => {
+  const { snapshot, steps } = agentRun([agent('call_1', at(31), at(150)), agent('call_2', at(31), at(194)), agent('call_3', at(32), at(120), { state: 'failed' })])
+  const graph = buildGraph(snapshot, steps, { ...VIEW, expanded: ['cA'] }, at(700))
+  assert.deepEqual(agentRows(graph).slice(1, 6), [
+    `s:cA@${at(20)} step done 读任务`,
+    `s:cA@${at(30)} step done Agent ×3 · 3 次调用`,
+    'sg:call_1 agents failed 3 个子代理 · 失败 2分43秒',
+    `s:cA@${at(100)} step done think`,
+    `s:cA@${at(200)} step done merge the reports`
+  ])
+  // All three came back during the step at 100 s, so the line comes back there.
+  assert.deepEqual(graph.threads, [{ lane: 'tA', from: `s:cA@${at(30)}`, node: 'sg:call_1', to: `s:cA@${at(100)}`, back: true, active: false, slot: 0, slots: 1 }])
+})
+
+test('subagents expanded: one row each with its type and duration, one line each, the report in the detail block', () => {
+  const agents = [agent('call_1', at(31), at(150)), agent('call_2', at(31), at(250), { background: true }), agent('call_3', at(32), at(120), { state: 'failed', report: '' })]
+  const { snapshot, steps } = agentRun(agents)
+  const graph = buildGraph(snapshot, steps, { ...VIEW, expanded: ['cA', 'sg:call_1'], open: ['sa:call_1'] }, at(700))
+  assert.deepEqual(agentRows(graph).slice(3, 7), [
+    'sg:call_1 agents failed 3 个子代理 · 失败 3分39秒',
+    'sa:call_1 agent done look at call_1（Explore） · 1分59秒',
+    'sa:call_2 agent done look at call_2（Explore · 后台） · 3分39秒',
+    'sa:call_3 agent failed look at call_3（Explore） · 失败 1分28秒'
+  ])
+  const one = graph.rows.find((row) => row.key === 'sa:call_1')!
+  assert.deepEqual([one.open, one.detail?.note], [true, 'call_1 found it'])
+  // call_1 and call_3 came back during the step at 100 s; call_2 during the one at 200 s.
+  assert.deepEqual(
+    graph.threads.map((thread) => `${thread.node} ${thread.slot}/${thread.slots} → ${thread.to === `s:cA@${at(100)}` ? '100' : thread.to === `s:cA@${at(200)}` ? '200' : thread.to}`),
+    ['sa:call_1 0/3 → 100', 'sa:call_2 1/3 → 200', 'sa:call_3 2/3 → 100']
+  )
+  // `detail` expands every row of subagents too.
+  assert.equal(buildGraph(snapshot, steps, { ...VIEW, detail: true }, at(700)).rows.filter((row) => row.kind === 'agent').length, 3)
+})
+
+test('subagents: a background one runs until its result comes back; a result not in the records is not a failure', () => {
+  const running = agentRun([agent('call_1', at(31), null, { background: true })], true)
+  const graph = buildGraph(running.snapshot, running.steps, { ...VIEW, expanded: ['cA', 'sg:call_1'] }, at(331))
+  const row = graph.rows.find((item) => item.key === 'sa:call_1')!
+  assert.deepEqual([row.status, row.meta], ['running', '运行中 5分00秒'])
+  // The line goes on to the round's last row and carries the moving dots.
+  assert.deepEqual(graph.threads.map((thread) => [thread.to, thread.back, thread.active]), [[`s:cA@${at(200)}`, false, true]])
+
+  const lost = agentRun([agent('call_1', at(31), null, { state: 'lost', report: '' })])
+  const ended = buildGraph(lost.snapshot, lost.steps, { ...VIEW, expanded: ['cA', 'sg:call_1'] }, at(700))
+  const gone = ended.rows.find((item) => item.key === 'sa:call_1')!
+  assert.deepEqual([gone.status, gone.meta, gone.detail?.note], ['idle', '结果不在最近的记录里', '结果不在最近的记录里'])
+  assert.deepEqual(ended.threads.map((thread) => [thread.to, thread.back, thread.active]), [['sa:call_1', false, false]])
+  assert.equal(ended.rows.find((item) => item.key === 'sg:call_1')!.status, 'idle')
+})
+
+test('subagent lines: a result back before the next step comes back at that step; lines that overlap take their own places', () => {
+  const lines = [
+    { lane: 'tA', from: 's1', node: 'a1', active: false, spawn: 0, end: 5, known: true },
+    { lane: 'tA', from: 's2', node: 'a2', active: false, spawn: 1, end: 25, known: true },
+    { lane: 'tA', from: 's3', node: 'a3', active: false, spawn: 2, end: 35, known: true }
+  ]
+  const steps = [{ ts: 0 }, { ts: 10 }, { ts: 20 }, { ts: 30 }]
+  assert.deepEqual(
+    placeThreads(lines, steps, ['s1', 's2', 's3', 's4'], 's4').map((thread) => `${thread.node}→${thread.to} ${thread.slot}/${thread.slots}`),
+    // a1 came back during its own step: it comes back at the next one, where a2 leaves, so a2
+    // takes another place. a2 comes back at s3, where a3 leaves: a3 takes the first place again.
+    ['a1→s2 0/2', 'a2→s3 1/2', 'a3→s4 0/2']
+  )
+})
+
+test('subagent lines: the layout forks at the step, carries the node, and comes back at the return step', () => {
+  const { snapshot, steps } = agentRun([agent('call_1', at(31), at(150))])
+  const graph = buildGraph(snapshot, steps, { ...VIEW, expanded: ['cA'] }, at(700))
+  const lanes = graph.lanes
+  const layouts = layoutRows(graph.rows, lanes, graph.runningLanes, graph.threads)
+  const pieces = graph.rows.map((row, index) => `${row.key.split('@')[0]}${layouts[index].nodeSlot ? '*' : ''} ${layouts[index].threads.map((piece) => piece.type).join(',')}`)
+  assert.deepEqual(pieces.slice(4, 8), ['s:cA fork', 'sg:call_1* through', 's:cA merge', 's:cA '])
+})
+
+test('subagent lines keep inside the gap to the next worker line, however many there are', () => {
+  for (const gap of [8, 11, 14]) {
+    for (const slots of [1, 2, 3, 6]) {
+      const last = slotOffset(slots - 1, slots, gap)
+      assert.ok(slotOffset(0, slots, gap) >= 3.5 && last <= gap - 1.5, `${gap}px, ${slots} lines: ${last}`)
+    }
+  }
+  assert.equal(slotOffset(0, 1, 14), 6)
 })
