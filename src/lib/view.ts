@@ -13,7 +13,6 @@ export type ViewState = {
   open: string[]
   /** Expand everything. */
   detail: boolean
-  scrollTop: number
   /** The open toolbar menu. */
   menu: 'run' | 'workers' | null
   /** How a running Run is followed: agent status events, or polling when those do not arrive. */
@@ -39,7 +38,6 @@ export const DEFAULT_VIEW: ViewState = {
   expanded: [],
   open: [],
   detail: false,
-  scrollTop: 0,
   menu: null,
   live: 'events',
   debug: false,
@@ -60,7 +58,6 @@ export function normalizeView(value: unknown): ViewState {
     expanded: strings(raw.expanded, 100),
     open: strings(raw.open, 300),
     detail: raw.detail === true,
-    scrollTop: typeof raw.scrollTop === 'number' && raw.scrollTop > 0 ? Math.round(raw.scrollTop) : 0,
     menu: raw.menu === 'run' || raw.menu === 'workers' ? raw.menu : null,
     live: raw.live === 'poll' ? 'poll' : 'events',
     debug: raw.debug === true,

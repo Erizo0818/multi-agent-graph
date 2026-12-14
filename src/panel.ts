@@ -5,7 +5,7 @@
 // one read. Only the steps of an expanded, running worker are read on a timer. When events cannot
 // be had, or `view.live` says so, the panel polls instead.
 import { errorText, resolveLang, TEXT, type Lang } from './lib/i18n'
-import { layoutRows, type RowLayout } from './lib/layout'
+import { drawOrder, layoutRows, type RowLayout } from './lib/layout'
 import {
   FOLLOW_UP_MAX,
   FOLLOW_UP_MS,
@@ -140,6 +140,16 @@ let logTimer: ReturnType<typeof setTimeout> | undefined
 let logLines: string[] = []
 let drawnKey = ''
 let menuKey = ''
+/** The rows on screen by key, from the top down. */
+const rowNodes = new Map<string, HTMLElement>()
+/** A row and how far its top is below the top of the scroll box. */
+type Place = { key: string; top: number }
+/** The row the user clicked while scrolled down. It keeps its place until the user scrolls. */
+let pinnedKey: string | null = null
+/** Where the view was when the panel was last hidden, until it is applied or the user scrolls. */
+let savedPlace: (Place & { runId: string }) | null = null
+/** The position the script set last, to tell its own scrolling from the user's. */
+let ownScrollTop = -1
 const pendingSteps = new Set<string>()
 let queue: Promise<void> = Promise.resolve()
 
@@ -578,15 +588,16 @@ function drawCell(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, 
   for (const segment of [...layout.segments].sort((a, b) => b.column - a.column)) {
     const at = x(segment.column)
     const color = lanes[segment.column]?.color ?? 'currentColor'
+    // Why: later rows are drawn above, so a line that goes on in time leaves through the top.
     if (segment.type === 'through') vertical(at, 0, '100%', color, segment.active)
-    else if (segment.type === 'start') vertical(at, MID, '100%', color, segment.active)
-    else if (segment.type === 'end') vertical(at, 0, MID, color, segment.active)
+    else if (segment.type === 'start') vertical(at, 0, MID, color, segment.active)
+    else if (segment.type === 'end') vertical(at, MID, '100%', color, segment.active)
     else if (segment.type === 'fork') {
-      canvas.appendChild(svg('path', { d: `M${origin} ${MID}H${at - CURVE}Q${at} ${MID} ${at} ${MID + CURVE}`, stroke: color }))
-      vertical(at, MID + CURVE, '100%', color, segment.active)
-    } else {
+      canvas.appendChild(svg('path', { d: `M${origin} ${MID}H${at - CURVE}Q${at} ${MID} ${at} ${MID - CURVE}`, stroke: color }))
       vertical(at, 0, MID - CURVE, color, segment.active)
-      canvas.appendChild(svg('path', { d: `M${at} ${MID - CURVE}Q${at} ${MID} ${at - CURVE} ${MID}H${origin}`, stroke: color }))
+    } else {
+      vertical(at, MID + CURVE, '100%', color, segment.active)
+      canvas.appendChild(svg('path', { d: `M${at} ${MID + CURVE}Q${at} ${MID} ${at - CURVE} ${MID}H${origin}`, stroke: color }))
     }
   }
   const cx = x(layout.nodeColumn)
@@ -623,6 +634,7 @@ function drawDetail(row: GraphRow): HTMLElement | null {
 function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, width: number): HTMLElement {
   const lane = lanes.find((item) => item.id === row.lane)
   const node = el('div', `row k-${row.kind}${row.lane === COORDINATOR ? ' o' : ''}`)
+  node.dataset.key = row.key
   node.appendChild(drawCell(row, layout, lanes, gap, width))
   const body = el('div', 'body')
   const main = el('div', 'main')
@@ -631,7 +643,7 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
     tag.style.color = lane.color
     main.appendChild(tag)
   }
-  if (row.kind === 'round') main.appendChild(el('span', row.expanded ? 'fold down' : 'fold'))
+  if (row.kind === 'round') main.appendChild(el('span', row.expanded ? 'fold open' : 'fold'))
   const label = el('span', `tx${row.mono ? ' mono' : ''}`, row.label)
   label.title = row.detail?.note && row.kind === 'round' ? `${row.label}\n${row.detail.note}` : row.label
   main.appendChild(label)
@@ -657,10 +669,72 @@ function drawRow(row: GraphRow, layout: RowLayout, lanes: Lane[], gap: number, w
   return node
 }
 
+function topInView(node: HTMLElement): number {
+  return node.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+}
+
+function setScroll(top: number): void {
+  scroller.scrollTop = top
+  ownScrollTop = scroller.scrollTop
+}
+
+/** The first row in view, or null at the top of the graph, where the view follows the newest row. */
+function placeInView(): Place | null {
+  if (scroller.scrollTop <= 0) return null
+  for (const [key, node] of rowNodes) {
+    const top = topInView(node)
+    if (top + node.offsetHeight > 0) return { key, top }
+  }
+  return null
+}
+
+/**
+ * Rows that must not move when the graph is drawn again, the most wanted first: the row the user
+ * clicked, then the rows in view. New rows come in at the top, so without this the rows a user
+ * is reading further down would jump. Empty at the top of the graph.
+ */
+function placesToHold(): Place[] {
+  if (scroller.scrollTop <= 0) return []
+  const places: Place[] = []
+  const pinned = pinnedKey ? rowNodes.get(pinnedKey) : undefined
+  if (pinnedKey && pinned) places.push({ key: pinnedKey, top: topInView(pinned) })
+  const height = scroller.clientHeight
+  for (const [key, node] of rowNodes) {
+    const top = topInView(node)
+    if (top >= height) break
+    if (top + node.offsetHeight > 0) places.push({ key, top })
+  }
+  return places
+}
+
+/** Scrolls so that the first of these rows that is still drawn is where it was. */
+function restorePlace(places: Place[]): void {
+  for (const place of places) {
+    const node = rowNodes.get(place.key)
+    if (!node) continue
+    setScroll(scroller.scrollTop + topInView(node) - place.top)
+    return
+  }
+}
+
+function rememberPlace(): void {
+  const runId = currentRunId()
+  const place = placeInView()
+  cacheWrite('scroll', runId && place ? { ...place, runId } : null)
+}
+
+function scrollToNewest(): void {
+  pinnedKey = null
+  savedPlace = null
+  cacheWrite('scroll', null)
+  setScroll(0)
+}
+
 function renderGraph(): void {
   const runId = currentRunId()
   if (!graph) {
     drawnKey = ''
+    rowNodes.clear()
     const message = !runId
       ? runsLoaded
         ? text.noRuns
@@ -676,20 +750,32 @@ function renderGraph(): void {
   // written in place, so the rows keep keyboard focus and a click that is under way.
   const key = JSON.stringify([graph.rows.map((row) => (row.meta ? { ...row, meta: true } : row)), lanes, graph.runningLanes])
   if (key === drawnKey) {
-    graph.rows.forEach((row, index) => {
-      if (!row.meta) return
-      const meta = graphRoot.children[index]?.querySelector(':scope > .body > .main > .meta')
+    for (const row of graph.rows) {
+      if (!row.meta) continue
+      const meta = rowNodes.get(row.key)?.querySelector(':scope > .body > .main > .meta')
       if (meta && meta.textContent !== row.meta) meta.textContent = row.meta
-    })
+    }
     return
   }
   drawnKey = key
   const layouts = layoutRows(graph.rows, lanes, graph.runningLanes)
   const gap = laneGap(lanes.length)
   const width = 18 + (lanes.length - 1) * gap
-  const rows = graph.rows.map((row, index) => drawRow(row, layouts[index], lanes, gap, width))
-  if (graph.lanes.length === 1) rows.push(el('div', 'empty', text.noDispatch))
-  graphRoot.replaceChildren(...rows)
+  const held = placesToHold()
+  rowNodes.clear()
+  const nodes: HTMLElement[] = drawOrder(graph.rows.map((row, index) => ({ row, layout: layouts[index] }))).map(({ row, layout }) => {
+    const node = drawRow(row, layout, lanes, gap, width)
+    rowNodes.set(row.key, node)
+    return node
+  })
+  if (graph.lanes.length === 1) nodes.push(el('div', 'empty', text.noDispatch))
+  graphRoot.replaceChildren(...nodes)
+  if (savedPlace && savedPlace.runId === runId && rowNodes.has(savedPlace.key)) {
+    restorePlace([savedPlace])
+    savedPlace = null
+  } else {
+    restorePlace(held)
+  }
 }
 
 function renderToolbar(): void {
@@ -767,8 +853,8 @@ function renderMenu(): void {
       })
       // Why: picking the newest Run keeps following newer ones; picking an older one pins it.
       item.onclick = () => {
-        setView({ runId: run.id === newest ? null : run.id, menu: null, scrollTop: 0 })
-        scroller.scrollTop = 0
+        scrollToNewest()
+        setView({ runId: run.id === newest ? null : run.id, menu: null })
         void enqueue(() => loadRun('load'))
       }
       items.push(item)
@@ -869,6 +955,9 @@ function render(): void {
 function activate(target: EventTarget | null): void {
   const row = (target as HTMLElement | null)?.closest<HTMLElement>('.row.click')
   if (!row) return
+  // Why: steps open above their round. Scrolled down, the clicked row keeps its place and the
+  // steps grow upward from it. At the top the view stays there, on the newest step.
+  pinnedKey = scroller.scrollTop > 0 ? (row.dataset.key ?? null) : null
   if (row.dataset.expand) {
     const dispatchId = row.dataset.expand
     if ('error' in (steps[dispatchId] ?? {})) delete steps[dispatchId]
@@ -901,10 +990,12 @@ document.addEventListener('keydown', (event) => {
 let scrollTimer: ReturnType<typeof setTimeout> | undefined
 scroller.addEventListener('scroll', () => {
   clearTimeout(scrollTimer)
-  scrollTimer = setTimeout(() => {
-    view = { ...view, scrollTop: Math.round(scroller.scrollTop) }
-    cacheWrite('view', { ...view, menu: null })
-  }, 300)
+  scrollTimer = setTimeout(rememberPlace, 300)
+  // Why: only the user's own scrolling lets go of the row that was held.
+  if (Math.abs(scroller.scrollTop - ownScrollTop) < 1) return
+  ownScrollTop = -1
+  pinnedKey = null
+  savedPlace = null
 })
 
 /** Takes over a view that was written elsewhere (the worker's `view.set`), when it is newer. */
@@ -916,14 +1007,9 @@ async function adoptStoredView(): Promise<void> {
   view = stored
   cacheWrite('view', { ...view, menu: null })
   if (modeChanged) applyMode()
+  if (runChanged) scrollToNewest()
   render()
-  scroller.scrollTop = view.scrollTop
-  if (runChanged) {
-    void enqueue(async () => {
-      await loadRun('load')
-      scroller.scrollTop = view.scrollTop
-    })
-  }
+  if (runChanged) void enqueue(() => loadRun('load'))
 }
 
 orca.storage.onDidChange(({ key }) => {
@@ -933,8 +1019,8 @@ orca.storage.onDidChange(({ key }) => {
 // First paint from the cache, then the stored view and fresh data.
 const firstRun = currentRunId()
 snapshot = firstRun ? cacheRead<RunSnapshot>(`snap:${firstRun}`) : null
+savedPlace = cacheRead<Place & { runId: string }>('scroll')
 render()
-scroller.scrollTop = view.scrollTop
 void adoptStoredView()
 void enqueue(start)
 void subscribe()

@@ -1,23 +1,33 @@
-// Which line pieces each row draws, per lane.
+// Which line pieces each row draws, per lane. Rows are in time order here, oldest first. The
+// panel draws them the other way round, newest at the top (see `drawOrder`).
 import { COORDINATOR, type GraphRow, type Lane } from './rows'
 
 export type SegmentType =
   /** A vertical line through the whole row. */
   | 'through'
-  /** Curves out of the coordinator's node and runs down from this row. */
+  /** Curves out of the coordinator's node and runs on to the later rows. */
   | 'fork'
-  /** Runs down into this row and curves back to the coordinator's node. */
+  /** Comes from the earlier rows and curves back to the coordinator's node. */
   | 'merge'
-  /** Starts at this row's node and runs down. */
+  /** Starts at this row's node and runs on to the later rows. */
   | 'start'
-  /** Runs down into this row's node and stops. */
+  /** Comes from the earlier rows and stops at this row's node. */
   | 'end'
 
 export type Segment = { lane: string; column: number; type: SegmentType; active: boolean }
 
 export type RowLayout = { segments: Segment[]; nodeColumn: number }
 
-/** `lanes` are the visible lanes in column order, coordinator first. */
+/**
+ * The order in which rows are drawn: the newest at the top, as in Git Graph. Everything else
+ * keeps time order. Turned over, an expanded round has its steps above it with the newest step
+ * first, and the note about steps that could not be read lies under the oldest step.
+ */
+export function drawOrder<T>(inTimeOrder: T[]): T[] {
+  return [...inTimeOrder].reverse()
+}
+
+/** `rows` are in time order. `lanes` are the visible lanes in column order, coordinator first. */
 export function layoutRows(rows: GraphRow[], lanes: Lane[], runningLanes: string[] = []): RowLayout[] {
   const column = new Map<string, number>(lanes.map((lane, index) => [lane.id, index]))
   const layouts: RowLayout[] = rows.map((row) => ({ segments: [], nodeColumn: column.get(row.lane) ?? 0 }))

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { layoutRows } from './layout'
+import { drawOrder, layoutRows } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
 import { buildGraph, COORDINATOR, laneTags, shortName, type ViewOptions } from './rows'
 import type { Step, StepLabel } from './steps'
@@ -315,7 +315,7 @@ test('a stopped worker is cancelled, not failed', () => {
   assert.deepEqual(rows.slice(2), ['round cancelled 审查 A', 'merge cancelled A 已停止'])
 })
 
-test('line pieces: the coordinator runs top to bottom, workers fork and merge', () => {
+test('line pieces: the coordinator runs from the first row to the last, workers fork and merge', () => {
   const graph = buildGraph(reviewRun(), {}, VIEW)
   const layouts = layoutRows(graph.rows, graph.lanes.filter((lane) => !lane.hidden))
   const column = (lane: string): string => layouts.map((layout) => (layout.segments.find((segment) => segment.lane === lane)?.type ?? '-')[0]).join('')
@@ -326,6 +326,46 @@ test('line pieces: the coordinator runs top to bottom, workers fork and merge', 
   assert.equal(column('tD'), '--------ftm')
   assert.deepEqual(layouts.map((layout) => layout.nodeColumn), [0, 0, 1, 2, 3, 0, 0, 0, 0, 4, 0])
   assert.ok(layouts.every((layout) => layout.segments.every((segment) => !segment.active)))
+})
+
+test('drawn from the bottom up: the newest row first, steps above their round, the missing-steps note under them', () => {
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A'), task('tB', '审查 B', [], 'dispatched')],
+    [dispatch('cB', 'tB', at(35), null), dispatch('cA', 'tA', at(35), at(80))]
+  )
+  const steps = { cB: stepsOf('cB', [step(at(50), 'b1'), step(at(60), 'b2'), step(at(90), 'b3')], true) }
+  const graph = buildGraph(snapshot, steps, { ...VIEW, expanded: ['cB'] }, at(100))
+  const inTimeOrder = graph.rows.map((row) => `${row.kind} ${row.label}`)
+  assert.deepEqual(inTimeOrder, [
+    'start 创建 Run',
+    'dispatch 派发 A、B',
+    'round 审查 A',
+    'round 审查 B',
+    'gap 更早的步骤没有取到（只能读到最近 50 条记录）',
+    'step b1',
+    'step b2',
+    'merge 收到 A 的报告',
+    'step b3',
+    'wait 等待 B 的报告'
+  ])
+  assert.deepEqual(drawOrder(inTimeOrder), [
+    'wait 等待 B 的报告',
+    'step b3',
+    'merge 收到 A 的报告',
+    'step b2',
+    'step b1',
+    'gap 更早的步骤没有取到（只能读到最近 50 条记录）',
+    'round 审查 B',
+    'round 审查 A',
+    'dispatch 派发 A、B',
+    'start 创建 Run'
+  ])
+  // The line pieces keep their meaning: a fork leaves toward later rows, which are drawn above it.
+  const layouts = layoutRows(graph.rows, graph.lanes, graph.runningLanes)
+  const piece = (lane: string) => (layout: (typeof layouts)[number]): string => layout.segments.find((segment) => segment.lane === lane)?.type ?? '-'
+  assert.deepEqual(drawOrder(layouts).map(piece(COORDINATOR)), ['end', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'through', 'start'])
+  assert.deepEqual(drawOrder(layouts).map(piece('tA')), ['-', '-', 'merge', 'through', 'through', 'through', 'through', 'through', 'fork', '-'])
+  assert.deepEqual(inTimeOrder, graph.rows.map((row) => `${row.kind} ${row.label}`))
 })
 
 test('line pieces: hidden lanes take no column and a running round is active to the end', () => {
