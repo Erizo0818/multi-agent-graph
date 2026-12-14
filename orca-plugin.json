@@ -26,6 +26,9 @@
     },
     {
       "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
     }
   ]
 }
