@@ -95,6 +95,10 @@ export function normalizeDispatch(rawRow: unknown, rawShow: unknown, subject: st
   const stage = record(projection.stage)
   const attention = record(projection.attention)
   const startOptions = record(worker.startOptions)
+  const launch = record(startOptions.launch)
+  // Why: `effective` is what the worker ran with; an older dispatch has only `requested`.
+  const ran = record(launch.effective)
+  const asked = record(launch.requested)
   const status = String(row.dispatchStatus ?? dispatch.status ?? stage.dispatch ?? 'pending')
   const workerState = String(row.workerState ?? worker.state ?? stage.worker ?? 'unsupervised')
   const settled = ['completed', 'failed', 'circuit_broken'].includes(status)
@@ -113,7 +117,9 @@ export function normalizeDispatch(rawRow: unknown, rawShow: unknown, subject: st
     completedAt: parseTime(dispatch.completedAt) ?? (settled ? parseTime(worker.updatedAt) : null),
     retryOf: dispatchRef(dispatch.retryOfDispatchId),
     followUpOf: dispatchRef(dispatch.followUpOf),
-    agent: typeof startOptions.agent === 'string' ? startOptions.agent : null,
+    agent: text(ran.agent) ?? text(startOptions.agent) ?? text(asked.agent),
+    model: text(ran.model) ?? text(asked.model),
+    effort: text(ran.effort) ?? text(asked.effort),
     paneKey,
     sessionId: sessionOf(paneKey) ?? sessionOf(resource.endpointIncarnation),
     root: worktree.includes('::') ? worktree.slice(worktree.indexOf('::') + 2) : null,

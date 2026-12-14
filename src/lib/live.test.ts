@@ -34,6 +34,8 @@ function dispatch(id: string, extra: Partial<DispatchInfo> = {}): DispatchInfo {
     retryOf: null,
     followUpOf: null,
     agent: 'antigravity',
+    model: null,
+    effort: null,
     paneKey: null,
     sessionId: null,
     root: '/work',

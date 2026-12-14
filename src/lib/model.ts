@@ -36,7 +36,10 @@ export type DispatchInfo = {
   completedAt: number | null
   retryOf: string | null
   followUpOf: string | null
+  /** The agent, model and reasoning effort the worker ran with, or the ones asked for. */
   agent: string | null
+  model: string | null
+  effort: string | null
   /** Orca's pane id of the worker's agent; an `agent.status.changed` event names the same id. */
   paneKey: string | null
   /** The Orca session id of a chat worker. */

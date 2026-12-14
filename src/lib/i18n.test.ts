@@ -68,9 +68,10 @@ test('no English text holds a Chinese character', () => {
   const collect = (value: unknown): void => {
     if (typeof value === 'string') texts.push(value)
     else if (typeof value === 'function') {
-      // `list` takes an array; every other entry takes words and numbers.
+      // `list` and `groups` take an array; every other entry takes words and numbers.
       const call = value as (...args: unknown[]) => unknown
-      texts.push(String(value === TEXT.en.list ? call(['x', 'y']) : call('x', 2, 3)))
+      const takesArray = value === TEXT.en.list || value === TEXT.en.groups
+      texts.push(String(takesArray ? call(['x', 'y']) : call('x', 2, 3)))
     }
     else if (value && typeof value === 'object') Object.values(value).forEach(collect)
   }

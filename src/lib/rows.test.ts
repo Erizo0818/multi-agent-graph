@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { drawnAs, drawOrder } from './direction'
 import { layoutRows } from './layout'
 import { pollDelay, runLiveness, type DispatchInfo, type RunSnapshot, type StepsResult, type TaskInfo } from './model'
-import { buildGraph, COORDINATOR, laneTags, rowTitle, shortName, type ViewOptions } from './rows'
+import { buildGraph, COORDINATOR, laneTags, launchText, rowTitle, shortName, type ViewOptions } from './rows'
 import type { Step, StepLabel } from './steps'
 
 const T0 = Date.UTC(2026, 11, 13, 20, 43, 39)
@@ -26,7 +26,9 @@ function dispatch(id: string, taskId: string, start: number, end: number | null,
     completedAt: end,
     retryOf: null,
     followUpOf: null,
-    agent: 'antigravity',
+    agent: null,
+    model: null,
+    effort: null,
     paneKey: null,
     sessionId: null,
     root: '/work',
@@ -296,8 +298,8 @@ test('the same Run in English: same rows, keys, lanes and colors, other words', 
   )
   assert.equal(en.lanes[0].name, 'Coordinator')
   assert.equal(en.rows[0].detail?.note, 'Review (run_1)')
-  assert.equal(en.rows[7].detail?.note, 'agent: antigravity · Status: Done')
-  assert.equal(zh.rows[7].detail?.note, 'agent：antigravity · 状态：完成')
+  assert.equal(en.rows[7].detail?.note, 'Status: Done')
+  assert.equal(zh.rows[7].detail?.note, '状态：完成')
   assert.equal(zh.rows[16].meta, '运行中 1分05秒')
   // A narrow row shows a round's duration without the status word; a step's count stays as it is.
   assert.deepEqual(
@@ -317,15 +319,46 @@ test('the same Run in English: same rows, keys, lanes and colors, other words', 
 test('the tooltip of a title holds what a narrow row leaves out', () => {
   const snapshot = snapshotOf(
     [task('tA', '审查 A', [], 'dispatched')],
-    [dispatch('cA', 'tA', at(35), null, { activity: 'blocked' })]
+    [dispatch('cA', 'tA', at(35), null, { activity: 'blocked', agent: 'antigravity' })]
   )
   const graph = buildGraph(snapshot, { cA: stepsOf('cA', [step(at(40), 'a1', 3)]) }, { ...VIEW, expanded: ['cA'] }, at(95))
   const byKind = (kind: string) => graph.rows.find((row) => row.kind === kind)!
   assert.equal(rowTitle(byKind('round'), '04:44:14'), '审查 A\n阻塞 1分00秒 · 04:44:14\nagent：antigravity · 状态：阻塞')
   assert.equal(rowTitle(byKind('step'), '04:44:19'), 'a1\n3 次调用 · 04:44:19')
-  assert.equal(rowTitle(byKind('dispatch'), '04:44:14'), '派发 A\n04:44:14')
+  assert.equal(rowTitle(byKind('dispatch'), '04:44:14'), '派发 A（antigravity）\n04:44:14')
   // A row without a clock or a duration keeps its title alone.
   assert.equal(rowTitle(byKind('wait'), ''), '等待 A 的报告')
+})
+
+test('a dispatch row names the agent, model and effort of each worker it starts', () => {
+  const codex = { agent: 'codex', model: 'gpt-5', effort: 'high' }
+  const snapshot = snapshotOf(
+    [task('tA', '审查 A'), task('tB', '审查 B'), task('tC', '审查 C'), task('tD', '审查 D'), task('tE', '审查 E')],
+    [
+      dispatch('cA', 'tA', at(10), at(60), codex),
+      dispatch('cB', 'tB', at(10), at(70), codex),
+      dispatch('cC', 'tC', at(10), at(80), { agent: 'claude' }),
+      dispatch('cD', 'tD', at(90), at(95)),
+      dispatch('cE', 'tE', at(90), at(96), codex),
+      dispatch('cA2', 'tA', at(200), at(260), { retryOf: 'cA', agent: 'claude', model: 'opus', effort: 'max' })
+    ]
+  )
+  const zh = buildGraph(snapshot, {}, VIEW, at(300), 'zh')
+  const en = buildGraph(snapshot, {}, VIEW, at(300), 'en')
+  const started = (graph: typeof zh) => graph.rows.filter((row) => row.kind === 'dispatch').map((row) => row.label)
+  // Workers that run the same share one bracket; a worker without a known agent gets none.
+  // A semicolon ends each group, so "D；E（codex …）" never reads as D running codex.
+  assert.deepEqual(started(zh), ['派发 A、B（codex · gpt-5 · high）；C（claude）', '派发 D；E（codex · gpt-5 · high）', '重试 A（claude · opus · max）'])
+  assert.deepEqual(started(en), ['Dispatch A, B (codex · gpt-5 · high); C (claude)', 'Dispatch D; E (codex · gpt-5 · high)', 'Retry A (claude · opus · max)'])
+  // The menu of workers lists each lane's agents in the order they ran.
+  assert.deepEqual(
+    zh.lanes.map((lane) => [lane.tag, lane.agents]),
+    [['', []], ['A', ['codex', 'claude']], ['B', ['codex']], ['C', ['claude']], ['D', []], ['E', ['codex']]]
+  )
+  const round = (graph: typeof zh, id: string) => graph.rows.find((row) => row.key === `r:${id}`)!.detail?.note
+  assert.equal(round(zh, 'cA'), 'agent：codex · 模型：gpt-5 · effort：high · 状态：完成')
+  assert.equal(round(en, 'cC'), 'agent: claude · Status: Done')
+  assert.equal(launchText({ agent: null, model: 'gpt-5', effort: null }), 'gpt-5')
 })
 
 test('a task that waits for others names them in the language of the panel', () => {

@@ -860,7 +860,18 @@ function renderToolbar(): void {
   }
 }
 
-function menuItem(options: { checked: boolean; title: string; sub?: string; color?: string; status?: string; off?: boolean }): HTMLButtonElement {
+function menuItem(options: {
+  checked: boolean
+  title: string
+  /** A short word before the title, for example a worker's tag. */
+  lead?: string
+  /** Muted words between `lead` and the title, for example a worker's agents. */
+  aside?: string
+  sub?: string
+  color?: string
+  status?: string
+  off?: boolean
+}): HTMLButtonElement {
   const item = el('button', `item${options.off ? ' off' : ''}`)
   item.type = 'button'
   item.appendChild(el('span', 'ck', options.checked ? '✓' : ''))
@@ -870,7 +881,10 @@ function menuItem(options: { checked: boolean; title: string; sub?: string; colo
     item.appendChild(swatch)
   }
   const name = el('span', 'nm')
-  name.appendChild(el('b', '', options.title))
+  const title = name.appendChild(el('b'))
+  if (options.lead) title.append(`${options.lead} `)
+  if (options.aside) title.append(el('span', 'ag', options.aside))
+  title.append(options.title)
   if (options.sub) name.appendChild(el('small', '', options.sub))
   item.appendChild(name)
   if (options.status) {
@@ -899,7 +913,7 @@ function renderMenu(): void {
   const key = JSON.stringify(
     view.menu === 'run'
       ? ['run', lang, currentRunId(), runsLoaded, runs]
-      : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.name, lane.color, lane.status, lane.hidden])]
+      : ['workers', lang, view.hidden, graph?.lanes.map((lane) => [lane.id, lane.tag, lane.agents, lane.name, lane.color, lane.status, lane.hidden])]
   )
   if (key === menuKey) return
   menuKey = key
@@ -933,7 +947,9 @@ function renderMenu(): void {
     for (const lane of workers) {
       const item = menuItem({
         checked: !lane.hidden,
-        title: `${lane.tag}  ${lane.name}`,
+        lead: lane.tag,
+        aside: lane.agents.join(', '),
+        title: lane.name,
         color: lane.color,
         status: STATUS_VAR[lane.status],
         off: lane.hidden

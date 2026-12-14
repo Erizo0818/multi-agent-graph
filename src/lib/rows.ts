@@ -39,6 +39,8 @@ export type Lane = {
   color: string
   hidden: boolean
   status: NodeStatus
+  /** The agents of the lane's dispatches, in the order they started. */
+  agents: string[]
 }
 
 export type RowKind = 'start' | 'dispatch' | 'merge' | 'wait' | 'round' | 'step' | 'gap'
@@ -146,6 +148,11 @@ function roundMeta(dispatch: DispatchInfo, status: NodeStatus, now: number, lang
   return { meta, metaShort: duration || meta }
 }
 
+/** The agent, model and effort of a dispatch as one short text, for example "codex · gpt-5 · high". */
+export function launchText(dispatch: Pick<DispatchInfo, 'agent' | 'model' | 'effort'>): string {
+  return [dispatch.agent, dispatch.model, dispatch.effort].filter(Boolean).join(' · ')
+}
+
 /**
  * The tooltip of a row's title. It holds what a narrow row leaves out: the whole title, the
  * status with the duration or the call count, the clock, and the note of a round.
@@ -189,7 +196,8 @@ export function buildGraph(
       tag: tags[index],
       color: LANE_COLORS[index % LANE_COLORS.length],
       hidden: hidden.has(lane.id),
-      status: dispatchStatus(rounds[rounds.length - 1])
+      status: dispatchStatus(rounds[rounds.length - 1]),
+      agents: [...new Set(rounds.map((round) => round.agent).filter((agent): agent is string => agent !== null))]
     }
   })
   const laneById = new Map<string, Lane>(workerLanes.map((lane) => [lane.id, lane]))
@@ -262,6 +270,8 @@ export function buildGraph(
     const roundKey = `r:${dispatch.id}`
     const notes = [
       dispatch.agent ? text.noteAgent(dispatch.agent) : '',
+      dispatch.model ? text.noteModel(dispatch.model) : '',
+      dispatch.effort ? text.noteEffort(dispatch.effort) : '',
       text.noteStatus(text.status[status]),
       dispatch.progressNote ? text.noteProgress(dispatch.progressNote) : '',
       dispatch.failure && status !== 'done' ? text.noteReason(dispatch.failure) : ''
@@ -334,13 +344,17 @@ export function buildGraph(
       const deps = task?.deps.length ? text.paren(text.needs(text.list(task.deps.map(tagOfTask)))) : ''
       return { name: tagOf(lane), arg: `${task?.name ?? dispatch.taskId}${deps}` }
     })
+    // Why: a dispatch row says what each worker runs; workers that run the same share one bracket.
+    const launches = new Map<string, string[]>()
+    for (const { lane, dispatch } of items) launches.set(launchText(dispatch), [...(launches.get(launchText(dispatch)) ?? []), tagOf(lane)])
+    const started = text.groups([...launches].map(([launch, tags]) => `${text.list([...new Set(tags)])}${launch ? text.paren(launch) : ''}`))
     push({
       key,
       ts: group.ts,
       lane: COORDINATOR,
       kind: group.kind,
       status: group.status,
-      label: group.kind === 'dispatch' ? text.started[group.verb](names) : text.ended[endingOf(group.status)](names),
+      label: group.kind === 'dispatch' ? text.started[group.verb](started) : text.ended[endingOf(group.status)](names),
       workers: lanes,
       open: isOpen(key),
       detail: { lines }
@@ -377,7 +391,8 @@ export function buildGraph(
     tag: '',
     color: COORDINATOR_COLOR,
     hidden: false,
-    status: liveDispatches.length ? 'waiting' : 'done'
+    status: liveDispatches.length ? 'waiting' : 'done',
+    agents: []
   }
   return {
     lanes: [coordinator, ...workerLanes],
