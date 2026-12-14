@@ -46,29 +46,29 @@
         font-family: var(--mono);
       }
 
-      /* Toolbar: two menus like Git Graph's Repo and Branches. */
+      /*
+       * Toolbar: two menus like Git Graph's Repo and Branches. Both rows share three columns,
+       * label, menu and tools, so that the menus and the tools line up on both sides.
+       */
       .bar {
         flex: none;
         padding: 8px 8px 6px;
         border-bottom: 1px solid var(--line);
         display: grid;
+        grid-template-columns: 50px minmax(0, 1fr) auto;
+        align-items: center;
         gap: 6px;
         position: relative;
       }
-      .line {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        min-width: 0;
-      }
       .cap {
-        flex: none;
-        width: 50px;
         color: var(--mut);
         font-size: 11px;
       }
+      .tools {
+        display: flex;
+        gap: 6px;
+      }
       .pick {
-        flex: 1;
         min-width: 0;
         height: 24px;
         padding: 0 6px 0 8px;
@@ -99,10 +99,11 @@
         border-top-color: var(--mut);
         margin-top: 4px;
       }
+      /* The two buttons share the width of the tools column, which the `detail` switch can set. */
       .icon {
-        flex: none;
-        width: 24px;
+        flex: 1 0 24px;
         height: 24px;
+        padding: 0;
         border: 1px solid var(--line);
         border-radius: 5px;
         background: transparent;
@@ -125,7 +126,6 @@
         transform: rotate(180deg);
       }
       .sw {
-        flex: none;
         height: 24px;
         padding: 0 8px;
         display: flex;
@@ -473,9 +473,9 @@
   </head>
   <body>
     <header class="bar">
-      <div class="line">
-        <span class="cap">Run</span>
-        <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
+      <span class="cap">Run</span>
+      <button class="pick" id="run-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
+      <div class="tools">
         <button class="icon" id="turn">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M8 2.5v10.6" />
@@ -489,11 +489,9 @@
           </svg>
         </button>
       </div>
-      <div class="line">
-        <span class="cap">Workers</span>
-        <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
-        <label class="sw"><input type="checkbox" id="detail" />detail</label>
-      </div>
+      <span class="cap">Workers</span>
+      <button class="pick" id="workers-pick" aria-haspopup="true" aria-expanded="false"><span>…</span></button>
+      <label class="sw"><input type="checkbox" id="detail" />detail</label>
       <div class="menu" id="menu" hidden></div>
     </header>
     <main id="scroll"><div id="graph"></div></main>
