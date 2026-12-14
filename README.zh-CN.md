@@ -137,7 +137,7 @@ orca plugin dev request local.mag view.set --data '{"lang":"zh"}'
 
 worker 只调用这些只读命令：`run-list`、`run-show`、`task-list`、`dispatch-show`、`inbox`、`worker-read`、`worker-show`、`worker-list`。其他命令会被 `src/orca-cli.ts` 拒绝。插件不联网，不直接读 Orca 的数据库。
 
-agent、模型和 effort 来自 `worker-show --full` 的 `startOptions.launch.effective`，也就是 worker 实际运行时用的值。这一项为空时用 `launch.requested`，即派发时要求的值。
+agent、模型和 effort 来自 `worker-show --full` 的 `startOptions.launch.effective`，也就是 worker 实际运行时用的值。某个值在这里为空时用 `launch.requested`，即派发时要求的值。agent 在这之前先试 `startOptions.agent`。
 
 ## 实时更新
 

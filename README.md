@@ -137,7 +137,7 @@ These are not translated: task titles, the Run objective, commands, tool names, 
 
 The worker calls only these read-only commands: `run-list`, `run-show`, `task-list`, `dispatch-show`, `inbox`, `worker-read`, `worker-show`, `worker-list`. `src/orca-cli.ts` refuses all other commands. The plugin does not use the network, and it does not read the Orca database directly.
 
-The agent, model and effort come from `startOptions.launch.effective` in `worker-show --full`, which is what the worker ran with. When it is empty, the panel uses `launch.requested`, which is what the dispatch asked for.
+The agent, model and effort come from `startOptions.launch.effective` in `worker-show --full`, which is what the worker ran with. When a value is empty there, the panel uses `launch.requested`, which is what the dispatch asked for. For the agent, it first tries `startOptions.agent`.
 
 ## Live updates
 
