@@ -122,6 +122,11 @@ test('labels: single read, mixed tools, several commands, report, saved output',
   assert.deepEqual(steps[4].tools, [{ name: 'read_file', arg: '', failed: false, saved: true }])
 })
 
+test('the texts of several messages in one step are kept apart', () => {
+  const steps = splitSteps([user('ctx_1'), reply('Three commands first.'), call('shell', { command: 'ls' }), reply('All three ended.'), reply('Asking now.')])
+  assert.equal(steps[1].text, 'Three commands first. All three ended. Asking now.')
+})
+
 test('a command inside a shell wrapper is shown without the wrapper', () => {
   const shell = (command: string, state?: string): TranscriptMessage => call('shell', { command, cwd: ROOT }, state)
   const steps = splitSteps(

@@ -224,7 +224,7 @@ export function splitSteps(
     for (const block of message.blocks ?? []) {
       if (block.type === 'tool-call') current.tools.push(rawTool(block, root))
       else if (block.type === 'text' && message.role === 'reasoning') current.think += block.text ?? ''
-      else if (block.type === 'text') current.text += block.text ?? ''
+      else if (block.type === 'text') current.text += `${current.text ? '\n' : ''}${block.text ?? ''}`
     }
     current.end = message.timestamp
   }
